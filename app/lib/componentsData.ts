@@ -27,9 +27,12 @@ async function loadUsageCode(relativePath: string): Promise<string> {
   if (usageCodeCache[relativePath]) return usageCodeCache[relativePath];
 
   try {
-    const fullPath = path.isAbsolute(relativePath)
-      ? relativePath
-      : path.join(process.cwd(), relativePath);
+    // Scoped to one folder so the build doesn't bundle the whole project.
+    const fullPath = path.join(
+      process.cwd(),
+      'app/components/DisplayComponents',
+      path.basename(relativePath)
+    );
     const code = await fs.readFile(fullPath, 'utf-8');
     usageCodeCache[relativePath] = code;
   } catch {
