@@ -327,6 +327,9 @@ export default function World() {
     };
   }, [travel, lay, setLight]);
 
+  /* Back or Forward pressed in the middle of a move is followed once the move is over */
+  useEffect(() => { if (ready && !moving && !sipping) void travel(); }, [ready, moving, sipping, travel]);
+
   /* on a phone, look at the two summits first, then over to the table */
   useEffect(() => {
     if (!ready || place !== "valley" || !box.tall) return;
