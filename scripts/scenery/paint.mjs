@@ -30,6 +30,12 @@ export class WeatherPalette {
     const lo = this.next;
     this.next += n;
     if (this.next > 256) throw new Error("palette is full: " + this.next);
+    this.fill(lo, n, color);
+    if (speed) this.cycles.push([lo, n, speed]);
+    return { lo, n };
+  }
+  /** Gives a run of numbers new colours. Another scenery can keep the numbers of shared things and change the rest. */
+  fill(lo, n, color) {
     WEATHERS.forEach((weather, w) => TIMES.forEach((time, k) => {
       for (let i = 0; i < n; i++) {
         const c = color(time, n > 1 ? i / (n - 1) : 0, i, weather), at = (lo + i) * 4, row = this.rows[w * 4 + k];
@@ -37,7 +43,6 @@ export class WeatherPalette {
         row[at + 3] = Math.round(255 * clamp(c[3] ?? 1));
       }
     }));
-    if (speed) this.cycles.push([lo, n, speed]);
     return { lo, n };
   }
   /** Daylight colours that take on the hour and the weather. */

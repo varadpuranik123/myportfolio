@@ -42,6 +42,14 @@ export function pixel(x, y) {
   return bare && paint(bare, x, v) !== c ? [c, 0, food ? 1 : 2] : [0, 0, 0];
 }
 
+/** Steam off both cups. */
+export function steam(over) {
+  for (const [name, high, wide, ramp] of [["mug", 130, 12, O.steamMug], ["cup2", 80, 8, O.steam]]) {
+    const [cx, cy] = spot([SPOT[name].x, 1.1, SPOT[name].z], SEAT);
+    for (let j = 0; j < high; j++) for (let i = -wide; i <= wide; i++) { const x = Math.round(cx + i + 5 * Math.sin(j * 0.05) + 2 * Math.sin(j * 0.15)), y = Math.round(cy - 6 - j); if (y > 0 && noise3((i + 40) * 0.2, j * 0.05, cx) * (1.25 - Math.abs(i / wide) * 0.7) > 0.32 + 0.36 * (j / high) + 0.26 * bayer(x, y)) over[y * W + x] = ramp.lo + (((j >> 2) + 240) % 12); }
+  }
+}
+
 export function finish(base, over, region) {
   const n = W * H, table = [];
   for (let k = 0; k < n; k++) if (region[k]) table.push([k, base[k]]);
@@ -76,10 +84,6 @@ export function finish(base, over, region) {
     const pass = i ? MOVE.length + i : first;
     for (let y = whole.y; y < whole.y + whole.h; y++) for (let x = whole.x; x < whole.x + whole.w; x++) if (region[at(pass, x, y)] === 1) sheet.put(x, y, base[at(pass, x, y)]);
   }, { fps: 1, rest: [0] });
-  // steam
-  for (const [name, high, wide, ramp] of [["mug", 130, 12, O.steamMug], ["cup2", 80, 8, O.steam]]) {
-    const [cx, cy] = spot([SPOT[name].x, 1.1, SPOT[name].z], SEAT);
-    for (let j = 0; j < high; j++) for (let i = -wide; i <= wide; i++) { const x = Math.round(cx + i + 5 * Math.sin(j * 0.05) + 2 * Math.sin(j * 0.15)), y = Math.round(cy - 6 - j); if (y > 0 && noise3((i + 40) * 0.2, j * 0.05, cx) * (1.25 - Math.abs(i / wide) * 0.7) > 0.32 + 0.36 * (j / high) + 0.26 * bayer(x, y)) over[y * W + x] = ramp.lo + (((j >> 2) + 240) % 12); }
-  }
+  steam(over);
   return { quads: Object.fromEntries(Object.entries(FACES).map(([name, face]) => [name, face.flatMap((p) => spot(p, SEAT).slice(0, 2)).map((q) => Math.round(q * 100) / 100)])), sprites: [...shadows, ...things], steam: O.steamMug, white: R.white.lo + R.white.n - 1 };
 }

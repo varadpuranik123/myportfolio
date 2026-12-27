@@ -15,7 +15,7 @@ type Sprite = Rect & {
 };
 type Mirror = { meet: number; peak: number; curve: number; bend: number };
 type Ramp = { lo: number; n: number };
-type SceneFile = { steam?: Ramp; /** The lightest white of the scene, whatever the hour. */ white: number; quads?: Record<string, number[]>; width: number; height: number; base: PaletteData; over: PaletteData; regions?: Record<string, Region>; frames?: Record<string, Rect>; sprites?: Sprite[]; mirror?: Mirror };
+type SceneFile = { /** Steps back into the dark, not into white, behind whatever you hold. */ dark?: boolean; steam?: Ramp; /** The lightest white of the scene, whatever the hour. */ white: number; quads?: Record<string, number[]>; width: number; height: number; base: PaletteData; over: PaletteData; regions?: Record<string, Region>; frames?: Record<string, Rect>; sprites?: Sprite[]; mirror?: Mirror };
 type Shot = Rect & { at: number; k: number };
 /** Frames of one thing on the move. k is how much each is enlarged. */
 type Frames<T> = T & { sprites: Shot[]; data: Uint8Array };
@@ -26,12 +26,12 @@ export type Eat = Frames<{ back: number; go: number; down: number; up: number; m
 type Palette = { colors: Uint8Array; cycles: Float32Array };
 export type Scene = {
   width: number; height: number; base: Uint8Array; over: Uint8Array; map: Uint8Array | null; palettes: [Palette, Palette];
-  regions: Record<string, Region>; frames: Record<string, Rect>; sprites: Sprite[]; cells: Uint8Array | null; mirror: Mirror | null; steam: Ramp | null; white: number; quads: Record<string, number[]>;
+  regions: Record<string, Region>; frames: Record<string, Rect>; sprites: Sprite[]; cells: Uint8Array | null; mirror: Mirror | null; steam: Ramp | null; dark: boolean; white: number; quads: Record<string, number[]>;
   /** Pixels that change by themselves, and the pixels of each object. */
   live: Uint32Array; parts: Map<number, Uint32Array>;
 };
 /** What falls or drifts through a scene, and how far down the picture it may go. */
-export type Air = { rain: number; petals: number; floor: number };
+export type Air = { rain: number; petals: number; floor: number; /** Shooting stars, many more of them in place of rain. */ meteors?: number };
 
 /** A 4 by 4 order for thinning a thing out dot by dot. */
 const FADE = [0.5, 8.5, 2.5, 10.5, 12.5, 4.5, 14.5, 6.5, 3.5, 11.5, 1.5, 9.5, 15.5, 7.5, 13.5, 5.5].map((v) => v / 16);
@@ -64,7 +64,7 @@ async function loadScene(name: string): Promise<Scene> {
     const id = map?.[i];
     if (id && !ABOVE.has(id)) { const list = parts.get(id); if (list) list.push(i); else parts.set(id, [i]); }
   }
-  return { width, height, base, over, map, palettes, regions: file.regions ?? {}, frames: file.frames ?? {}, sprites: file.sprites ?? [], cells, mirror: file.mirror ?? null, steam: file.steam ?? null, white: file.white, quads: file.quads ?? {}, live: Uint32Array.from(live), parts: new Map([...parts].map(([k, v]) => [k, Uint32Array.from(v)])) };
+  return { width, height, base, over, map, palettes, regions: file.regions ?? {}, frames: file.frames ?? {}, sprites: file.sprites ?? [], cells, mirror: file.mirror ?? null, steam: file.steam ?? null, dark: file.dark ?? false, white: file.white, quads: file.quads ?? {}, live: Uint32Array.from(live), parts: new Map([...parts].map(([k, v]) => [k, Uint32Array.from(v)])) };
 }
 
 /** This moment's 256 colours, as rows of r, g, b, a. */
@@ -166,6 +166,8 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
     }
   }
   const lookup = (id: number) => (id && ABOVE.has(id) ? hazy : id && warmth[id] > 0.01 ? bright[id] : colors);
+  /** Things that move are never part of the world above, whatever their number. */
+  const lit = (id: number) => (id && warmth[id] > 0.01 ? bright[id] : colors);
   function settle(s: Scene, i: number) {
     const c = lookup(s.map ? s.map[i] : 0)[s.base[i]], o = s.over[i], k = keep[o];
     clean[i] = k === 256 ? c : tint[o] + (((((c & 0xff00ff) * k) >>> 8) & 0xff00ff) | (((((c >>> 8) & 0xff) * k) >>> 8) << 8));
@@ -230,7 +232,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
         x = Math.round(q.cross.from + (q.cross.to - q.w - q.cross.from) * t); clip = [q.cross.to, q.cross.from];
       }
       if (q.drift) { const t = (clock / q.drift.secs) * Math.PI * 2; x += Math.round(q.drift.x * Math.sin(t)); y += Math.round(q.drift.y * Math.sin(t * 2.3)); }
-      blit(s, s.cells, at, q, x, y, 1, lookup(q.id), clip, false, q.hug, away);
+      blit(s, s.cells, at, q, x, y, 1, lit(q.id), clip, false, q.hug, away);
       if (q.mirrored) blit(s, s.cells, at, q, x, y, 1, hazy, clip, true, q.hug);
     }
   }
@@ -291,6 +293,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
   }
 
   const drops = Array.from({ length: 820 }, (_, i) => ({ x: Math.random(), y: Math.random(), near: i % 3 === 0 ? 1 : 0.45 + 0.4 * Math.random() }));
+  const meteors = Array.from({ length: 24 }, () => ({ t: -Math.random() * 5, x: Math.random(), y: 0, near: Math.random() }));
   const petals = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), turn: Math.random() * 6, near: 0.5 + 0.8 * Math.random() }));
   const rubble = Array.from({ length: 90 }, () => ({ a: Math.random() * 6.283, p: Math.random(), size: 1 + Math.random() * 3.4, far: 150 + Math.random() * 260, hot: Math.random() }));
   function weather(s: Scene, dt: number, wet: number) {
@@ -303,6 +306,14 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       if (d.x < 0) d.x += 1;
       const px = x0 + d.x * w, py = d.y * floor, long = Math.round(8 + 17 * d.near), a = (0.3 + 0.36 * d.near) * lum;
       for (let j = 0; j < long; j++) { const X = Math.round(px + j * 0.13), Y = Math.round(py - j); if (X >= x0 && X < x1 && Y >= 0 && Y < floor) blend(Y * W + X, 246, 252, 255, a * (1 - j / long)); }
+    }
+    if (air.meteors) for (let n = 0; n < 2 + Math.round(20 * wet); n++) {
+      const m = meteors[n], long = 60 + 130 * m.near, run = 760;
+      m.t += dt * (0.7 + 0.7 * m.near);
+      if (m.t > 1.25) { m.t = -Math.random() * (wet > 0.3 ? 1.4 : 9); m.x = 0.25 + Math.random() * 1.05; m.y = Math.random() * 0.5 - 0.15; m.near = Math.random(); }
+      if (m.t < 0) continue;
+      const hx = x0 + m.x * w - m.t * run, hy = m.y * floor + m.t * run * 0.52, show = Math.min(1, m.t * 6) * Math.min(1, (1.25 - m.t) * 4);
+      for (let j = 0; j < long; j++) { const X = Math.round(hx + j), Y = Math.round(hy - j * 0.52), a = show * (1 - j / long) ** 1.6; for (let i = 0; i <= (j < 5 + 5 * m.near ? 1 : 0); i++) if (X >= x0 && X < x1 && Y + i >= 0 && Y + i < floor) blend((Y + i) * W + X, 255, 226 + 29 * a, 255, a); }
     }
     const calm = air.petals * (1 - 0.7 * wet);
     if (calm > 0.02) for (let n = 0; n < Math.round(petals.length * calm); n++) {
@@ -328,7 +339,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
     get busy() { return !!sipping || !!pouring || !!eating || !!held; },
     set(s: Scene, inAir: Air) {
       scene = s; air = inAir; columns = [0, s.width]; whole = true;
-      warmth.fill(0); warmthGoal.fill(0); acting.clear(); held = null; sipping = null; pouring = null; eating = null; steam = 1; inHand = []; curtain.style.opacity = "0";
+      warmth.fill(0); warmthGoal.fill(0); acting.clear(); held = null; sipping = null; pouring = null; eating = null; steam = 1; inHand = []; curtain.style.opacity = "0"; curtain.style.background = s.dark ? "#000" : "";
       if (small.width !== s.width || small.height !== s.height) { small.width = s.width; small.height = s.height; image = art.createImageData(s.width, s.height); output = new Uint32Array(image.data.buffer); clean = new Uint32Array(output.length); }
     },
     /** plain skips the doubling, for pictures that are about to be shown small. */
@@ -405,7 +416,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       // the veil and the paper cards are the same white as everything else in the scene
       const paper = `rgb(${[0, 1, 2].map((j) => Math.round(mixed[s.white * 4 + j])).join()})`;
       if (paper !== papered) { papered = paper; curtain.parentElement!.style.setProperty("--paper", paper); }
-      curtain.style.opacity = held && !held.down ? "0.46" : "0";
+      curtain.style.opacity = held && !held.down ? (s.dark ? "0.56" : "0.46") : "0";
       art.putImageData(image, 0, 0, x0, 0, x1 - x0, s.height);
       const w = s.width * enlarge, h = s.height * enlarge;
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -442,10 +453,11 @@ export function createEngine(panes: [Panes, Panes, Panes], still: boolean, follo
     /** Puts a scene on the layer behind and paints it once, ready to be zoomed into. */
     async prepare(i: number, name: string, air: Air) {
       const s = await loadCached(name);
-      if (name === "valley") { mug.fill = FULL; mug.bites = 0; }
       if (!dead) { layers[i].set(s, air); layers[i].paint(performance.now(), 0, time, wet, clock); }
       return s;
     },
+    /** A full cup and a whole croissant again. */
+    serve() { mug.fill = FULL; mug.bites = 0; },
     use(i: number) { front = i; stale = true; request(); },
     refresh() { stale = true; request(); },
     setTime(t: number, instant = false) { timeGoal += ((((t - timeGoal) % HOURS) + HOURS * 1.5) % HOURS) - HOURS / 2; if (instant) time = timeGoal; stale = true; request(); },
