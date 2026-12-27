@@ -6,6 +6,16 @@ export const PEAK = 640, MEET = 290; // where the two summits touch
 /** Both worlds are round: their horizons fall away to the sides. */
 export const bend = (x) => 0.00006 * (x - PEAK) ** 2;
 
+/**
+ * How high the hills may stand at each column. Both worlds stop well short of the line where
+ * they would meet, so open sky runs from edge to edge and no hill is ever sliced off.
+ */
+const SKYLINE = Array.from({ length: W + 802 }, (_, i) => { const x = i - 400; return MEET + 0.000055 * (x - PEAK) ** 2 + 30 + 118 * (1 - ridged(x * 0.0036 + 1.3, 5, 3, 4)); });
+const skyline = (x) => SKYLINE[Math.round(clamp(x, -399, W + 400)) + 400];
+const settled = (h, X, z) => { if (h < 12) return h; const x = CX + (X * F) / z, top = EYE + ((HZ + bend(x) - skyline(x)) * z) / F; return h / Math.pow(1 + Math.pow(h / top, 4), 0.25); };
+/** Where the picture is taken from: z enlarges, (x, y) is the corner. A closer look paints more, never bigger pixels. */
+export const view = { x: 0, y: 0, z: 1 };
+
 export const river = (z) => -34 + 62 * Math.sin(z * 0.0062 + 0.5) + 46 * Math.sin(z * 0.0023 + 2.2);
 export const rwide = (z) => 11 + 0.014 * z + 3 * noise3(z * 0.02, 4, 4);
 export const SHORE = 900, FAR = 2500; // the lake lies between these
@@ -25,7 +35,7 @@ export function wild(X, z) {
   let h = 1.4 * smooth(rwide(z), rwide(z) + 14, a) + 1.6 * n;
   if (rise > 0) h += rise * (s < 0 ? 1.12 : 0.95) * (110 + 360 * Math.pow(ridged(X * 0.0023 + 3.7, z * 0.0023, 2, 4), 1.7)) * (1 - 0.97 * smooth(520, 780, z) * smooth(2200, 1300, Math.abs(X)));
   for (const [mx, mz, top, r] of Object.values(MOUNDS)) { const q = Math.hypot(X - mx, z - mz); if (q < r * 2.4) h = mix(h, Math.max(h, top), smooth(r * 2.4, r * 0.9, q)); }
-  return h;
+  return settled(h, X, z);
 }
 export function terrain(X, z) {
   const h = wild(X, z);
@@ -54,7 +64,7 @@ export function cast(x, y, z0 = 84, z1 = 4000) {
   }
   return -1;
 }
-export const project = (X, h, z) => { const x = CX + (X * F) / z; return [x, HZ + bend(x) + ((EYE - h) * F) / z, F / z]; };
+export const project = (X, h, z) => { const x = CX + (X * F) / z; return [(x - view.x) * view.z, (HZ + bend(x) + ((EYE - h) * F) / z - view.y) * view.z, (F / z) * view.z]; };
 /** Can the eye see this point, or is a hill in the way? */
 export function seen(X, h, z) {
   for (let k = 0.12; k < 0.985; k += Math.max(0.004, 0.014 * (1 - k))) if (EYE + (h - EYE) * k < terrain(X * k, z * k) - 0.6) return false;

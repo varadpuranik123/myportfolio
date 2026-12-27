@@ -1,101 +1,85 @@
-// Sitting down: both worlds across the table, and four things to pick up.
-import { readFileSync } from "node:fs";
-import { clamp, smooth, fract, hash3, noise3, bayer, pick, norm } from "./lib.mjs";
-import { frames } from "./paint.mjs";
-import { R, O, basePalette, overPalette } from "./world.mjs";
-import { look, weave, keyAt, SPOT } from "./still.mjs";
+// Sitting down: the valley's own table, eight times closer, with the hill and fields behind it.
+import { noise3, bayer, pick, hash1 } from "./lib.mjs";
+import { Sheet, frames } from "./paint.mjs";
+import { view } from "./land.mjs";
+import { R, O, basePalette, overPalette, settle, pixel as field } from "./world.mjs";
+import { hill } from "./valley.mjs";
+import { NEAR, SEAT, MOVE, STAY, SPOT, glance, paint, spot, eyeOn, seen, CENTRE } from "./seat.mjs";
+import { look, mug } from "./still.mjs";
+import { LEVELS } from "./levels.mjs";
+import { FACES } from "./faces.mjs";
 
 export { basePalette, overPalette };
 export const width = 1536, height = 864;
-export const regions = { work: 1, about: 2, play: 3, hello: 4, coffee: 5 };
-const W = width, H = height, SOLID = 9, UP = 74;
-export const F = 1200, HZ = 214, EYE = [0, 5.7, 0];
-export const ray = (x, y) => norm([(x + 0.5 - W / 2) / F, (HZ - y - 0.5) / F, 1]);
-const HERE = ["laptop", "notebook", "console", "postcard", "dish", "bread", "pot", "jar", "cup2"];
+/** One pass for the table as it stands, then one for each thing that can be picked up. */
+const EATEN = ["croissant1", "croissant2", "croissant3"];
+export const passes = 1 + MOVE.length + EATEN.length;
+const W = width, H = height, FINE = 0.007, NAME = { laptop: "work", notebook: "about", console: "play", postcard: "hello", mug: "coffee", pot: "kettle", croissant: "croissant" };
+export const regions = { work: 1, about: 2, play: 3, hello: 4, coffee: 5, kettle: 6, croissant: 7 };
+Object.assign(view, NEAR);
 
-/* small letters for the keys, three dots by five */
-const FONT = Object.fromEntries("A25755 B65656 C34443 D65556 E74647 F74644 G34553 H55755 I72227 J11152 K55655 L44447 M57755 N65555 O25552 P65644 Q25531 R65655 S34216 T72222 U55557 V55552 W55775 X55255 Y55222 Z71247".split(" ").map((c) => [c[0], [...c.slice(1)].map(Number)]));
-Object.assign(FONT, { 0: [7, 5, 5, 5, 7], 1: [2, 6, 2, 2, 7], 2: [7, 1, 7, 4, 7], 3: [7, 1, 3, 1, 7], 4: [5, 5, 7, 1, 1], 5: [7, 4, 7, 1, 7], 6: [7, 4, 7, 5, 7], 7: [7, 1, 2, 2, 2], 8: [7, 5, 7, 5, 7], 9: [7, 5, 7, 1, 7], "-": [0, 0, 7, 0, 0], "=": [0, 7, 0, 7, 0], "[": [6, 4, 4, 4, 6], "]": [3, 1, 1, 1, 3], ";": [0, 2, 0, 2, 4], "'": [2, 2, 0, 0, 0], ",": [0, 0, 0, 2, 4], ".": [0, 0, 0, 0, 2], "/": [1, 1, 2, 4, 4], "\\": [4, 4, 2, 1, 1], "`": [4, 2, 0, 0, 0], "<": [1, 2, 4, 2, 1], ">": [4, 2, 1, 2, 4], "^": [2, 5, 0, 0, 0] });
-function legend(k) {
-  if (!k.name) return false;
-  const single = k.name.length === 1, size = single ? 0.62 : 0.34, cell = (size * k.tall) / 5, total = (k.name.length * 4 - 1) * cell, x0 = (k.wide - total) / 2, col = (k.u * k.wide - x0) / cell, row = ((k.v - (1 - size) / 2) * k.tall) / cell;
-  if (col < 0 || row < 0 || row >= 5) return false;
-  const i = Math.floor(col / 4), c = Math.floor(col - i * 4), glyph = FONT[k.name[i]];
-  return !!glyph && c < 3 && !!(glyph[Math.floor(row)] & (4 >> c));
+const reach = { laptop: 3.6, notebook: 3.4, console: 2.6, postcard: 2.6, mug: 1.7, pot: 3.4, croissant: 2.2 };
+/** The part of the picture a thing and its shadow can cover. */
+function area(name) {
+  const s = SPOT[name], r = reach[name], [x, y, k] = spot([s.x, 0.8, s.z], SEAT);
+  return { x: Math.max(0, Math.floor(x - r * k)), y: Math.max(0, Math.floor(y - (r + 0.8) * k)), x1: Math.min(W, Math.ceil(x + (r + 1.6) * k)), y1: Math.min(H, Math.ceil(y + (r * 0.75 + 0.6) * k)) };
 }
-
-/** Colour for whatever a ray has met. Close-ups leave pages and screens blank for real words. */
-export function paintThing(h, x, y, P = R, blank = false) {
-  const light = 0.3 + 0.22 * h.ao + 0.52 * h.sun, { a, b } = h, put = (ramp, v, k = 0.75) => pick(ramp, v, x, y, k), paper = P.paper ?? P.white;
-  switch (h.mat) {
-    case "cloth": return put(P.white, 0.42 + 0.3 * h.ao + 0.3 * h.sun + weave(a, b));
-    case "china": return put(P.white, 0.2 + 0.34 * h.ao + 0.52 * h.sun + h.shine * 0.4 - (Math.abs(Math.hypot(h.a, h.c) - 1.5) < 0.035 && h.b < 0.4 ? 0.45 : 0));
-    case "coffee": return put(P.soil, 0.06 + 0.2 * h.sun + h.shine + (Math.hypot(a, h.c) > 0.82 ? 0.24 : 0));
-    case "silver": { const m = 0.5 + 0.5 * Math.sin(h.n[1] * 5 + h.n[0] * 4); return put(P.silver, 0.26 + 0.5 * m * h.ao + 0.3 * h.sun + h.shine); }
-    case "bread": return put(P.bread, 0.16 + 0.72 * light + 0.12 * Math.sin(Math.atan2(h.a, 1.9 - h.c) * 17));
-    case "glass": return put(P.water, 0.5 + 0.4 * h.sun + h.shine);
-    case "stem": return put(P.wood, 0.34 + 0.5 * light);
-    case "seed": return put(P.gold, 0.4 + 0.4 * light);
-    case "gold": return put(P.gold, 0.3 + 0.7 * light);
-    case "white": return put(P.white, 0.4 + 0.7 * light);
-    case "red": return put(P.red, 0.3 + 0.64 * light);
-    case "shell": return put(P.silver, 0.44 + 0.5 * light + h.shine * 0.5);
-    case "hinge": return put(P.dark, 0.35 + 0.3 * light);
-    case "well": return put(P.silver, 0.24 + 0.3 * light);
-    case "pad2": return put(P.silver, 0.62 + 0.4 * light - (Math.min(0.86 - Math.abs(a), b + 1.6, -0.48 - b) < 0.02 ? 0.4 : 0));
-    case "key": { const k = keyAt(a, b); return k && blank && legend(k) ? put(P.dark, 0.62) : put(P.white, 0.56 + 0.42 * light - (k && k.v > 0.9 ? 0.25 : 0)); }
-    case "screen": {
-      const u = (a + 2.2) / 4.4, v = 1 - (b - 0.16) / 2.82;
-      if (u < 0 || u > 1 || v < 0 || v > 1) return put(P.dark, Math.hypot(a, b - 3.0) < 0.025 ? 0.9 : 0.12);
-      if (blank) return put(P.dark, 0.06);
-      if (v < 0.09) return put(P.white, u > 0.02 && u < 0.09 && fract(u * 42) < 0.55 ? 0.1 : 0.8);
-      if (u < 0.36) return put(v < 0.62 ? P.red : P.gold, 0.62 + 0.24 * (0.5 - v));
-      if (v < 0.52) return put(fract(u * 4.7 + 0.3) < 0.9 && v > 0.13 && v < 0.49 ? P.sky : P.white, 0.3 + 0.4 * v);
-      return put(P.white, fract(v * 13) < 0.42 && u > 0.4 && u < 0.6 + 0.34 * hash3(Math.floor(v * 13), 1, 1) ? 0 : 1);
-    }
-    case "cover": return put(P.oak, 0.34 + 0.5 * light);
-    case "page": {
-      if (blank) return put(paper, 0.62 + 0.42 * light - 0.36 * smooth(0.16, 0, Math.abs(a)));
-      const line = Math.abs(fract(b * 4.2) - 0.5) < 0.12 && a > 0.24 && a < 1.2 + 0.7 * hash3(Math.floor(b * 4.2), 2, 2) && Math.abs(b) < 1.3;
-      if (a < -0.4 && a > -1.75 && b > -0.35 && b < 1.15) { const e = Math.min(a + 1.75, -0.4 - a, b + 0.35, 1.15 - b); if (e < 0.09) return put(P.white, 1); const f = Math.hypot(a + 1.08, (b - 0.5) * 1.1); return put(f < 0.3 ? P.hide : b < 0.16 && Math.abs(a + 1.08) < 0.48 ? P.red : f < 0.42 && b > 0.42 ? P.dark : P.sky, f < 0.3 ? 0.85 : f < 0.42 && b > 0.42 ? 0.15 : 0.45); }
-      return put(P.white, 0.6 + 0.44 * light - (line ? 0.7 : 0) - 0.4 * smooth(0.16, 0, Math.abs(a)));
-    }
-    case "pen": return put(P.dark, 0.3 + 0.5 * light + h.shine);
-    case "case": return put(P.red, 0.34 + 0.6 * light + h.shine * 0.4);
-    case "bezel": return put(P.white, 0.6 + 0.4 * light);
-    case "lcd": { if (blank) return put(P.grass, 0.9); const u = (a + 0.74) / 1.48, v = (1.34 - b) / 1.2, gx = Math.floor(u * 20), gy = Math.floor(v * 16), hero = [[9, 8], [10, 8], [9, 9], [10, 9], [8, 10], [9, 10], [10, 10], [11, 10], [9, 11], [10, 11], [8, 12], [11, 12]].some(([i, j]) => i === gx && j === gy); return put(P.grass, gy > 12 ? 0.3 : hero ? 0.02 : gy > 9 && hash3(gx >> 1, 1, 1) > 0.6 ? 0.45 : 0.86); }
-    case "pad": return put(P.dark, 0.35 + 0.5 * light);
-    case "button": return put(P.gold, 0.4 + 0.5 * light);
-    case "card": {
-      const u = (a + 1.6) / 3.2, v = 1 - b / 2.2, e = Math.min(u * 3.2, (1 - u) * 3.2, v * 2.2, (1 - v) * 2.2);
-      if (e < 0.13) return put(P.white, 1);
-      if (Math.abs(u - 0.84) < 0.075 && Math.abs(v - 0.22) < 0.12) return put(P.red, 0.62);
-      const top = 0.74 - 0.44 * Math.exp(-Math.abs(u - 0.42) * 5.4);
-      return v > 0.82 ? put(P.grass, 0.55) : v > top ? put(P.cloud, v < top + 0.14 ? 0.95 : 0.12) : put(P.sky, 0.75 - 0.6 * v);
-    }
-    case "paper": case "block": return put(h.mat === "block" ? P.oak : P.white, 0.5 + 0.5 * light);
-    default: return put(P.white, 0.7);
-  }
-}
+const AREAS = [...MOVE, ...EATEN].map((n) => area(n.startsWith("croissant") ? "croissant" : n));
 
 export function pixel(x, y) {
-  const h = y > 110 ? look(EYE, ray(x, y), 40, { only: HERE }) : null;
-  return h && (y > 380 || h.p[1] > 0.02) ? [paintThing(h, x, y), 0, h.id || SOLID] : [0, 0, 0];
+  const pass = Math.floor(y / H), v = y % H;
+  if (!pass) { const h = glance(x, v, SEAT, STAY, FINE); return h ? [paint(h, x, v), 0, 1] : [...field(x, v).slice(0, 2), 0]; }
+  const name = [...MOVE, ...EATEN][pass - 1], food = name.startsWith("croissant"), a = AREAS[pass - 1];
+  if (x < a.x || x >= a.x1 || v < a.y || v >= a.y1) return [0, 0, 0];
+  const h = glance(x, v, SEAT, [...STAY, name], FINE);
+  if (!h) return [0, 0, 0];
+  if (h.id === (food ? 7 : regions[NAME[name]])) return [paint(h, x, v, true), 0, 1]; // screens and pages are left clear for the real ones
+  // not the thing itself, but does it shade what is here?
+  const bare = glance(x, v, SEAT, STAY, FINE);
+  // clear violet plastic throws violet light, not grey shade
+  if (name === "console") { const dim = bare?.mat === "cloth" ? 1.25 * (bare.sun - h.sun) + 0.7 * (bare.ao - h.ao) : 0; return dim > 0.05 && dim * 1.1 > bayer(x, v) ? [pick(R.violet, 0.86 - 0.24 * dim, x, v, 0.6), 0, 2] : [0, 0, 0]; }
+  const c = paint(h, x, v);
+  return bare && paint(bare, x, v) !== c ? [c, 0, food ? 1 : 2] : [0, 0, 0];
 }
 
 export function finish(base, over, region) {
-  const back = readFileSync(new URL("./cache/backdrop.bin", import.meta.url)), n = W * H;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const k = y * W + x, j = Math.min(H - 1, y + UP) * W + x;
-    if (region[k]) { if (region[k] === SOLID) region[k] = 0; continue; }
-    base[k] = back[j]; over[k] = back[n + j]; if (back[2 * n + j] === 2) region[k] = 8;
+  const n = W * H, table = [];
+  for (let k = 0; k < n; k++) if (region[k]) table.push([k, base[k]]);
+  const s = new Sheet(W, H, base.subarray(0, n), over.subarray(0, n), region.subarray(0, n));
+  settle(s); hill(s);
+  for (const [k, c] of table) { base[k] = c; over[k] = 0; }
+  region.fill(0, 0, n);
+  const shadows = [], things = [];
+  MOVE.forEach((name, i) => {
+    for (const kind of [2, 1]) {
+      let x0 = W, x1 = -1, y0 = H, y1 = -1;
+      const at = (x, y) => (i + 1) * n + y * W + x;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (region[at(x, y)] === kind) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      if (x1 < 0) continue;
+      const w = x1 - x0 + 1, h = y1 - y0 + 1, data = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = at(x0 + x, y0 + y); data[y * w + x] = region[k] === kind ? base[k] : 255; }
+      const id = regions[NAME[name]], q = { name: NAME[name], id: kind === 1 ? id : 0, x: x0, y: y0, w, h, n: 1, fps: 1, rest: [0], data };
+      if (kind === 2) shadows.push({ ...q, name: `${q.name}-shadow` }); else things.push(q);
+    }
+  });
+  // the cup again at every level, for the sips and for the refill
+  const cup = things.find((q) => q.name === "coffee"), m = SPOT.mug, ray = eyeOn(CENTRE, seen(CENTRE, SEAT)), full = cup.data;
+  const levels = frames("coffee", 5, cup, LEVELS.length, (sheet, i) => {
+    const shape = (x, y, z) => { const far = Math.hypot(x - m.x, y - 0.6, z - m.z) - 1.7; return far > 0.4 ? [far, "air"] : mug(x - m.x, y, z - m.z, LEVELS[i]); };
+    for (let y = 0; y < cup.h; y++) for (let x = 0; x < cup.w; x++) if (full[y * cup.w + x] !== 255) { const { o, d } = ray(cup.x + x, cup.y + y), h = look(o, d, shape, { from: 50, far: 80, fine: FINE }); sheet.put(cup.x + x, cup.y + y, h ? paint(h, cup.x + x, cup.y + y) : full[y * cup.w + x]); }
+  }, { fps: 1, rest: [LEVELS.length - 1] });
+  things[things.indexOf(cup)] = levels;
+  // the croissant, whole and after each bite, then only crumbs
+  const whole = things.find((q) => q.name === "croissant"), at = (i, x, y) => i * n + y * W + x, first = MOVE.indexOf("croissant") + 1, [px, py] = spot([SPOT.plate.x, 0.1, SPOT.plate.z + 0.1], SEAT);
+  things[things.indexOf(whole)] = frames("croissant", 7, whole, 5, (sheet, i) => {
+    if (i === 4) { for (let c = 0; c < 26; c++) { const a = hash1(c + 5) * 6.283, q = 74 * Math.sqrt(hash1(c + 45)), r = 1 + 2 * hash1(c + 85); for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (Math.hypot(x, y) <= r) sheet.dab(px + Math.cos(a) * q + x, py + Math.sin(a) * q * 0.45 + y, R.bread, 0.55 + 0.4 * hash1(c + 9) - 0.12 * y); } return; }
+    const pass = i ? MOVE.length + i : first;
+    for (let y = whole.y; y < whole.y + whole.h; y++) for (let x = whole.x; x < whole.x + whole.w; x++) if (region[at(pass, x, y)] === 1) sheet.put(x, y, base[at(pass, x, y)]);
+  }, { fps: 1, rest: [0] });
+  // steam
+  for (const [name, high, wide, ramp] of [["mug", 130, 12, O.steamMug], ["cup2", 80, 8, O.steam]]) {
+    const [cx, cy] = spot([SPOT[name].x, 1.1, SPOT[name].z], SEAT);
+    for (let j = 0; j < high; j++) for (let i = -wide; i <= wide; i++) { const x = Math.round(cx + i + 5 * Math.sin(j * 0.05) + 2 * Math.sin(j * 0.15)), y = Math.round(cy - 6 - j); if (y > 0 && noise3((i + 40) * 0.2, j * 0.05, cx) * (1.25 - Math.abs(i / wide) * 0.7) > 0.32 + 0.36 * (j / high) + 0.26 * bayer(x, y)) over[y * W + x] = ramp.lo + (((j >> 2) + 240) % 12); }
   }
-  const at = (X, Y, z) => [W / 2 + (X * F) / z, HZ + ((EYE[1] - Y) * F) / z];
-  for (const [name, high, wide] of [["mug", 150, 13], ["cup2", 80, 8]]) { const [cx, cy] = at(SPOT[name].x, 1.15, SPOT[name].z); for (let j = 0; j < high; j++) for (let i = -wide; i <= wide; i++) { const x = Math.round(cx + i + 5 * Math.sin(j * 0.05) + 2 * Math.sin(j * 0.15)), y = Math.round(cy - 6 - j); if (y > 0 && noise3((i + 40) * 0.2, j * 0.05, cx) * (1.25 - Math.abs(i / wide) * 0.7) > 0.32 + 0.36 * (j / high) + 0.26 * bayer(x, y)) over[y * W + x] = O.steam.lo + (((j >> 2) + 240) % 12); } }
-  // the cup is a thing of its own, so it can be picked up: full, and after a sip
-  const s = SPOT.mug, [cx, cy] = at(s.x, 0.6, s.z), box = { x: Math.round(cx - 130), y: Math.round(cy - 110), w: 270, h: 200 };
-  const cup = frames("cup", regions.coffee, box, 1, (sheet) => { for (let y = box.y; y < box.y + box.h; y++) for (let x = box.x; x < box.x + box.w; x++) { const h = look(EYE, ray(x, y), 40, { only: ["mug", "dish"] }); if (h && h.id === 5) sheet.put(x, y, paintThing(h, x, y)); } }, { fps: 1, rest: [0] });
-  for (let j = 0; j < cup.h; j++) for (let i = 0; i < cup.w; i++) if (cup.data[j * cup.w + i] !== 255) region[(cup.y + j) * W + cup.x + i] = regions.coffee;
-  void clamp;
-  return { sprites: [cup] };
+  return { quads: Object.fromEntries(Object.entries(FACES).map(([name, face]) => [name, face.flatMap((p) => spot(p, SEAT).slice(0, 2)).map((q) => Math.round(q * 100) / 100)])), sprites: [...shadows, ...things], steam: O.steamMug, white: R.white.lo + R.white.n - 1 };
 }

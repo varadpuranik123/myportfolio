@@ -1,3 +1,5 @@
+import type { IconName } from "./Icon";
+
 /** Everything the page says, kept in one place. */
 export type Item = "work" | "about" | "play" | "hello";
 export const ITEMS: Item[] = ["work", "about", "play", "hello"];
@@ -10,7 +12,17 @@ export const HINTS: Record<string, string> = {
   play: "Try my experiments",
   hello: "Say hello",
   coffee: "Take a sip",
+  kettle: "Pour a refill",
+  croissant: "Dip the croissant",
 };
+export const ICON: Record<string, IconName> = { table: "cup", work: "laptop", about: "person", play: "game", hello: "mail", coffee: "cup", kettle: "kettle", croissant: "bread" };
+/** What the food and drink say depends on how much is left. */
+export function hint(name: string, sips: number, bites: number) {
+  if (name === "coffee") return ["All gone. Try the kettle", "Finish it", "Take another sip", "Take a sip"][sips];
+  if (name === "kettle" && sips === 3) return "Your cup is still full";
+  if (name === "croissant") return bites === 4 ? "Only crumbs left" : bites === 3 ? "The last bite" : sips === 0 ? "Take a bite" : bites ? "Dip it again" : "Dip the croissant";
+  return HINTS[name];
+}
 export const TITLES: Record<Item, string> = { work: "My work", about: "About me", play: "Experiments", hello: "Say hello" };
 
 export const LINKS = {

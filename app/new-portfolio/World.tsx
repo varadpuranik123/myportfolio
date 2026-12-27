@@ -1,49 +1,56 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { flushSync } from "react-dom";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createAmbience, type Ambience } from "./ambience";
 import { now, skyAt } from "./clock";
-import { CloseUp } from "./CloseUp";
-import { createEngine, loadCached, loadSip, type Air, type Engine, type Region, type Scene } from "./engine";
-import { ART, fit, twins, zoom } from "./fit";
+import { Beside, Surface } from "./CloseUp";
+import { createEngine, loadCached, loadReel, type Air, type Eat, type Engine, type Lift, type Panes, type Pour, type Rect, type Region, type Scene, type Sip } from "./engine";
+import { ART, FAR, NEAR, fit, zoom } from "./fit";
+import { Icon } from "./Icon";
+import { PROJECTS } from "./projects";
+import { onto } from "./quad";
 import { Speaker } from "./Speaker";
-import { HINTS, ITEMS, type Item, type Place } from "./places";
+import { hint, ICON, HINTS, ITEMS, type Item, type Place } from "./places";
 import { isRaining } from "./weather";
 import styles from "./world.module.css";
 
 type Slot = { place: Place; scene: Scene } | null;
 
 const NONE: Air = { rain: 0, petals: 0, floor: 0 };
-const AIR: Record<Place, Air> = { valley: { rain: 1, petals: 1, floor: 864 }, table: { rain: 0.6, petals: 0.7, floor: 400 }, work: NONE, about: NONE, play: NONE, hello: NONE };
+const AIR: Record<Spot, Air> = { valley: { rain: 1, petals: 1, floor: 864 }, table: { rain: 0.8, petals: 0.5, floor: 864 } };
+/** The two real places. Everything on the table is picked up without leaving it. */
+type Spot = "valley" | "table";
+const base = (p: Place): Spot => (p === "valley" ? "valley" : "table");
 /** Where each hint sits, in picture pixels: just above its object. */
-const SPOTS: Partial<Record<Place, Record<string, [number, number]>>> = {
-  valley: { table: [1172, 596] },
-  table: { work: [430, 372], about: [806, 648], play: [1166, 634], hello: [962, 446], coffee: [452, 632] },
-};
-/** What a click leads to. */
-const LEADS: Record<string, Place> = { table: "table", work: "work", about: "about", play: "play", hello: "hello" };
-const TAKES = (name: string) => !!LEADS[name] || name === "coffee";
+const above = (place: Place, regions: Record<string, Region>): [string, number, number][] => (place === "valley" ? [["table", 1172, 588]] : place === "table" ? Object.entries(regions).map(([name, r]) => [name, name === "coffee" ? r.x + r.w * 0.44 : r.x + r.w / 2, r.y - 10]) : []);
+const TAKES = (name: string) => ["table", "coffee", "kettle", "croissant", ...ITEMS].includes(name);
+/** Each page's own size and place once it is right in front of you. */
+const FACE: Record<string, Rect> = { work: { x: 212.4, y: 143.22, w: 695.2, h: 445.56 }, about: { x: 336.36, y: 148.6, w: 863.28, h: 566.8 }, play: { x: 318.32, y: 120.4, w: 495.36, h: 403.2 }, hello: { x: 348.8, y: 143.8, w: 838.4, h: 576.4 } };
 const SUMMIT = 640, TABLE = 1172;
 // For looking over the four hours of the world; goes away before launch.
-const HOURS = ["Dawn", "Day", "Dusk", "Night"];
+const HOURS = ["Dawn", "Day", "Dusk", "Night"] as const;
 
 const placeInAddress = (): Place => { const h = location.hash.slice(1); return h === "table" || (ITEMS as string[]).includes(h) ? (h as Place) : "valley"; };
 const isItem = (p: Place): p is Item => p !== "valley" && p !== "table";
 const settled = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 
-function Reach({ name, area, disabled, onLight, onTake }: { name: string; area: Region; disabled: boolean; onLight: (name: string | null) => void; onTake: (name: string) => void }) {
+function Reach({ name, label, area, disabled, onLight, onTake }: { name: string; label: string; area: Region; disabled: boolean; onLight: (name: string | null) => void; onTake: (name: string) => void }) {
   const style = { left: `${(area.x / ART.w) * 100}%`, top: `${(area.y / ART.h) * 100}%`, width: `${(area.w / ART.w) * 100}%`, height: `${(area.h / ART.h) * 100}%` };
-  return <button type="button" className={styles.reach} disabled={disabled} style={style} onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) onLight(name); }} onBlur={() => onLight(null)} onClick={() => onTake(name)}>{HINTS[name]}</button>;
+  return <button type="button" className={styles.reach} disabled={disabled} style={style} onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) onLight(name); }} onBlur={() => onLight(null)} onClick={() => onTake(name)}>{label}</button>;
 }
 
 export default function World() {
-  const stage = useRef<HTMLElement>(null), layers = useRef<(HTMLDivElement | null)[]>([null, null]), pictures = useRef<(HTMLDivElement | null)[]>([null, null]), canvases = useRef<(HTMLCanvasElement | null)[]>([null, null]);
+  const stage = useRef<HTMLElement>(null), layers = useRef<(HTMLDivElement | null)[]>([null, null]), pictures = useRef<(HTMLDivElement | null)[]>([null, null]), panes = useRef<Partial<Panes>[]>([{}, {}, {}]), between = useRef<HTMLDivElement>(null);
   const engine = useRef<Engine | null>(null), ambience = useRef<Ambience | null>(null);
 
   const [slots, setSlots] = useState<[Slot, Slot]>([null, null]);
   const [front, setFront] = useState(0);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
-  const [moving, setMoving] = useState(false), [sipping, setSipping] = useState(false);
+  const [moving, setMoving] = useState(false), [sipping, setSipping] = useState(false), [sips, setSips] = useState(3), [bites, setBites] = useState(0);
+  const [content, setContent] = useState<Record<string, Rect> | null>(null); // where words and keys go on the thing you are holding
+  const [inHand, setInHand] = useState<Item | null>(null);
+  const surfaces = useRef<Partial<Record<string, HTMLDivElement | null>>>({}), lifts = useRef<Partial<Record<string, Lift>>>({}), rests = useRef<{ scale: number; quads: Record<string, number[]> }>({ scale: 1, quads: {} });
   const [hover, setHover] = useState<string | null>(null);
   const [laid, setLaid] = useState(0); // how many things on the table have been pointed out
   const [look, setLook] = useState(SUMMIT), [gliding, setGliding] = useState(false);
@@ -53,17 +60,29 @@ export default function World() {
 
   const slot = slots[front], place = slot?.place ?? "valley", scene = slot?.scene ?? null, ready = status === "ready";
   const boxes = slots.map((s) => fit(s?.place ?? "valley", size.w || 1, size.h || 1, look)), box = boxes[front];
-  const live = useRef({ place, scene, front, hover, sound, size, look, hour, busy: false, rain: false, still: false });
-  useEffect(() => { Object.assign(live.current, { place, scene, front, hover, sound, size, look, hour }); });
+  const live = useRef({ place, scene, front, hover, sound, size, look, hour, busy: false, rain: false, still: false, sips, bites });
+  useEffect(() => { Object.assign(live.current, { place, scene, front, hover, sound, size, look, hour, sips, bites }); });
+
+  /** Lays a thing's page exactly on it: on the table (-1), or at any frame of its way up. */
+  const lay = useCallback((name: string, frame: number) => {
+    const page = surfaces.current[name], face = FACE[name], quad = frame < 0 ? rests.current.quads[name] : lifts.current[name]?.quads[frame];
+    if (page && quad) page.style.transform = onto(quad, face, rests.current.scale);
+  }, []);
+  const seat = slots.findIndex((s) => s && s.place !== "valley"), seatScale = seat < 0 ? 0 : boxes[seat].scale, seatScene = seat < 0 ? null : slots[seat]!.scene;
+  useLayoutEffect(() => {
+    if (!seatScene) return;
+    rests.current = { scale: seatScale, quads: seatScene.quads };
+    for (const name of ITEMS) lay(name, name === inHand && lifts.current[name] ? lifts.current[name]!.quads.length - 1 : -1);
+  }, [seatScene, seatScale, inHand, lay]);
 
   /* only paint what is on screen */
   useEffect(() => {
     const e = engine.current;
     if (!scene || !size.w || !e) return;
-    const from = gliding ? 0 : -box.left / box.scale, to = gliding ? ART.w : from + size.w / box.scale;
+    const all = gliding || (moving && box.tall), from = all ? 0 : -box.left / box.scale, to = all ? ART.w : from + size.w / box.scale;
     e.layers[front].frame(box.scale, from, to);
     e.refresh();
-  }, [scene, front, size, box.scale, box.left, gliding]);
+  }, [scene, front, size, box.scale, box.left, box.tall, gliding, moving]);
 
   const light = useCallback((name: string | null, tap = 0) => {
     const { hover: before, scene: s, front: f } = live.current, layer = engine.current?.layers[f];
@@ -74,33 +93,42 @@ export default function World() {
     setHover(tap ? null : name);
   }, []);
 
-  /** One camera move: both pictures grow about the same object while the near one appears. */
-  const move = useCallback(async (to: Place) => {
+  /** Walking up to the table, or away: one picture at two distances, laid exactly over each other. */
+  const walk = useCallback(async (to: Spot) => {
     const e = engine.current!, { place: from, front: f, size: view, look: at, still } = live.current, o = 1 - f;
     try {
       setMoving(true);
       light(null);
       const next = await e.prepare(o, to, AIR[to]), farBox = fit(from, view.w, view.h, at), nextBox = fit(to, view.w, view.h, at);
       setSlots((s) => { const all = [...s] as [Slot, Slot]; all[o] = { place: to, scene: next }; return all; });
-      e.layers[o].frame(nextBox.scale, 0, ART.w);
+      const closer = to === "table", nearBox = closer ? nextBox : farBox, mid = between.current!, picture = mid.firstElementChild as HTMLElement;
+      e.layers[o].frame(nextBox.scale, 0, ART.w, closer);
+      if (!closer) e.layers[f].frame(farBox.scale, 0, ART.w, true);
       e.use(o);
-      await settled();
-      const { near, far, closer } = twins(from, to), old = layers.current[f]!, fresh = layers.current[o]!;
       if (!still) {
-        const { farFrames, nearFrames } = zoom({ ...far, box: closer ? farBox : nextBox }, { ...near, box: closer ? nextBox : farBox }, closer), top = closer ? fresh : old, under = closer ? old : fresh;
-        top.style.zIndex = "2"; under.style.zIndex = "1"; top.classList.add(styles.opening);
-        const timing: KeyframeAnimationOptions = { duration: from === "valley" || to === "valley" ? 1500 : 1150, easing: "linear", fill: "both" };
-        const runs = [top.animate(nearFrames, timing), under.animate(farFrames, timing)];
+        await e.prepare(2, "middle", NONE);
+        picture.style.width = `${ART.w * nearBox.scale}px`; picture.style.height = `${ART.h * nearBox.scale}px`;
+      }
+      await settled();
+      const old = layers.current[f]!, fresh = layers.current[o]!;
+      if (!still) {
+        const { farFrames, middleFrames, nearFrames } = zoom({ ...FAR, box: closer ? farBox : nextBox }, { ...NEAR, box: closer ? nextBox : farBox }, closer), top = closer ? fresh : old, under = closer ? old : fresh;
+        top.style.zIndex = "3"; mid.style.zIndex = "2"; under.style.zIndex = "1"; top.classList.add(styles.opening); mid.classList.add(styles.opening); mid.style.visibility = "visible";
+        const timing: KeyframeAnimationOptions = { duration: 1700, easing: "linear", fill: "both" };
+        const runs = [top.animate(nearFrames, timing), mid.animate(middleFrames, timing), under.animate(farFrames, timing)];
         fresh.style.visibility = "visible";
         await Promise.all(runs.map((r) => r.finished));
+        // the picture left behind goes out of sight first, so letting go of the move can never show it again
+        old.style.visibility = "hidden"; mid.style.visibility = "hidden";
         setFront(o);
         await settled();
         runs.forEach((r) => r.cancel());
-        top.style.zIndex = ""; under.style.zIndex = ""; top.classList.remove(styles.opening);
+        top.style.zIndex = ""; mid.style.zIndex = ""; under.style.zIndex = ""; top.classList.remove(styles.opening); mid.classList.remove(styles.opening);
       } else setFront(o);
       fresh.style.visibility = "";
       Object.assign(live.current, { place: to, scene: next, front: o });
       setLaid(0);
+      if (to === "valley") { setSips(3); setBites(0); }
       setSlots((s) => { const all = [...s] as [Slot, Slot]; all[f] = null; return all; });
       return true;
     } catch {
@@ -110,42 +138,90 @@ export default function World() {
       setMoving(false);
     }
   }, [light]);
-  /** Goes to a place, and on again if the address changed on the way. */
-  const travel = useCallback(async (to: Place) => {
+  /** Picks a thing up, or puts it back. The table never leaves the screen. */
+  const hold = useCallback(async (to: Item | "table") => {
+    const e = engine.current!, { place: from, front: f, size: view, look: at, still, scene: s } = live.current, layer = e.layers[f];
+    try {
+      const reel = isItem(to) ? await loadReel<Lift>(to) : null;
+      if (reel) lifts.current[to] = reel;
+      setMoving(true);
+      light(null);
+      if (!reel && !still) await new Promise((r) => setTimeout(r, 150)); // the words go first
+      const a = fit(from, view.w, view.h, at), b = fit(to, view.w, view.h, at);
+      flushSync(() => { setSlots((all) => { const next = [...all] as [Slot, Slot]; next[f] = { place: to, scene: s! }; return next; }); setContent(null); if (reel) setInHand(to as Item); });
+      if (reel) lay(to, 0);
+      const runs: Animation[] = [], picture = pictures.current[f]!, timing: KeyframeAnimationOptions = { duration: 800, easing: "cubic-bezier(0.6, 0, 0.3, 1)" };
+      if (!still && (a.scale !== b.scale || a.top !== b.top || a.left !== b.left)) runs.push(
+        picture.animate([{ transform: `translate(${a.left}px, ${a.top}px) scale(${a.scale / b.scale})` }, { transform: `translate(${b.left}px, ${b.top}px) scale(1)` }], timing),
+        picture.parentElement!.animate([{ height: `${a.height}px` }, { height: `${b.height}px` }], timing),
+      );
+      e.refresh();
+      await Promise.all([reel ? layer.pickUp(to, reel, performance.now()) : layer.putDown(performance.now()), ...runs.map((r) => r.finished)]);
+      Object.assign(live.current, { place: to });
+      if (reel) { setContent(reel.frames); await settled(); } else { setLaid(ITEMS.length); setInHand(null); } // the words arrive once it is in your hands
+      return true;
+    } catch {
+      setStatus("failed");
+      return false;
+    } finally {
+      setMoving(false);
+    }
+  }, [light, lay]);
+  /** Goes where the address says, one step at a time, and on again if it changed on the way. */
+  const travel = useCallback(async () => {
     if (live.current.busy) return;
     live.current.busy = true;
-    let next = to;
-    while (engine.current && next !== live.current.place && (await move(next))) next = placeInAddress();
+    for (let to = placeInAddress(); engine.current && to !== live.current.place; to = placeInAddress()) {
+      const from = live.current.place;
+      const done = isItem(from) ? await hold("table") : from === "table" && isItem(to) ? await hold(to) : await walk(base(to));
+      if (!done) break;
+    }
     live.current.busy = false;
-  }, [move]);
+  }, [hold, walk]);
   const go = useCallback((to: Place) => {
     if (live.current.busy || live.current.place === to) return;
     history.pushState(null, "", to === "valley" ? location.pathname + location.search : `#${to}`);
-    void travel(to);
+    void travel();
   }, [travel]);
 
-  /** Lifts the cup, tips it, and puts it back, with your head going back a little too. */
-  const sip = useCallback(async () => {
-    const e = engine.current, { front: f, still } = live.current;
-    if (!e || live.current.busy) return;
+  /** A sip lifts the cup and tips it, with your head going back a little too. The third one finishes it. */
+  const serve = useCallback(async (what: "coffee" | "kettle" | "croissant") => {
+    const e = engine.current, { front: f, still, sips: left, bites: eaten } = live.current;
+    if (!e || live.current.busy || (what === "coffee" ? left === 0 : what === "kettle" ? left === 3 : eaten === 4)) return;
     live.current.busy = true;
     try {
-      const reel = await loadSip();
+      const layer = e.layers[f];
       light(null);
-      setSipping(true);
-      if (still) return;
-      layers.current[f]?.animate([{ scale: 1, translate: "0 0" }, { scale: 1.05, translate: "-2.5% -1.6%", offset: 0.27 }, { scale: 1.16, translate: "-8% -1%", offset: 0.55 }, { scale: 1.16, translate: "-8% -1%", offset: 0.72 }, { scale: 1, translate: "0 0" }], { duration: 3000, easing: "ease-in-out" });
-      await e.layers[f].drink(reel, performance.now());
-    } catch { /* no cup this time */ } finally {
+      if (what === "coffee") {
+        const reel = await loadReel<Sip>("sip");
+        setSipping(true);
+        if (!still) layers.current[f]?.animate([{ scale: 1, translate: "0 0" }, { scale: 1.05, translate: "-2.5% -1.6%", offset: 0.27 }, { scale: 1.16, translate: "-8% -1%", offset: 0.55 }, { scale: 1.16, translate: "-8% -1%", offset: 0.72 }, { scale: 1, translate: "0 0" }], { duration: 3000, easing: "ease-in-out" });
+        e.refresh();
+        await layer.drink(reel, performance.now() - (still ? 60_000 : 0));
+        setSips(left - 1);
+      } else if (what === "croissant") {
+        const reel = await loadReel<Eat>("eat");
+        setSipping(true);
+        e.refresh();
+        await layer.eat(reel, performance.now() - (still ? 60_000 : 0));
+        setBites(eaten + 1);
+      } else {
+        const reel = await loadReel<Pour>("pour");
+        setSipping(true);
+        e.refresh();
+        await layer.refill(reel, performance.now() - (still ? 60_000 : 0));
+        setSips(3);
+      }
+    } catch { /* no coffee this time */ } finally {
       setSipping(false);
       live.current.busy = false;
     }
   }, [light]);
-  const take = useCallback((name: string) => { if (name === "coffee") void sip(); else if (LEADS[name]) go(LEADS[name]); }, [go, sip]);
+  const take = useCallback((name: string) => { if (name === "coffee" || name === "kettle" || name === "croissant") void serve(name); else if (TAKES(name)) go(name as Place); }, [go, serve]);
 
   /* start: picture, clock, weather, address, sound */
   useEffect(() => {
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches, e = createEngine([canvases.current[0]!, canvases.current[1]!], still);
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches, e = createEngine(panes.current as [Panes, Panes, Panes], still, lay);
     engine.current = e; live.current.still = still;
     let gone = false;
     const setClock = (instant = false) => e.setTime(live.current.hour ?? skyAt(now()), instant);
@@ -160,7 +236,7 @@ export default function World() {
     observer.observe(stage.current!);
     const start = async () => {
       try {
-        const first = placeInAddress();
+        const first = base(placeInAddress());
         await setWeather(true);
         const s = await e.prepare(0, first, AIR[first]);
         if (gone) return;
@@ -168,8 +244,12 @@ export default function World() {
         e.use(0);
         await settled();
         setStatus("ready");
-        for (const next of ["valley", "table", ...ITEMS]) if (!gone) await loadCached(next).catch(() => {}); // so every zoom starts at once
-        if (!gone) void loadSip().catch(() => {});
+        void travel(); // the address may name something on the table
+        void import("../components/DisplayComponents/TextRevealImage").catch(() => {}); // what the handheld shows first
+        { const face = new Image(); face.src = "/work/varad.webp"; void face.decode().catch(() => {}); }
+        for (const next of ["valley", "table", "middle"]) if (!gone) await loadCached(next).catch(() => {}); // so every move starts at once
+        for (const next of [...ITEMS, "sip", "eat", "pour"]) if (!gone) await loadReel(next).catch(() => {});
+        for (const p of PROJECTS) if (!gone) { const picture = new Image(); picture.src = `/work/${p.slug}.webp`; void picture.decode().catch(() => {}); }
       } catch {
         if (!gone) setStatus("failed");
       }
@@ -178,7 +258,7 @@ export default function World() {
     const clock = setInterval(() => setClock(), 20_000), forecast = setInterval(() => void setWeather(), 900_000);
 
     const events = new AbortController(), { signal } = events;
-    addEventListener("popstate", () => void travel(placeInAddress()), { signal });
+    addEventListener("popstate", () => void travel(), { signal });
     document.addEventListener("visibilitychange", () => {
       e.setAwake(!document.hidden);
       ambience.current?.rest(document.hidden || !live.current.sound);
@@ -201,7 +281,7 @@ export default function World() {
       ambience.current?.destroy();
       ambience.current = null; engine.current = null;
     };
-  }, [travel]);
+  }, [travel, lay]);
 
   /* on a phone, look at the two summits first, then over to the table */
   useEffect(() => {
@@ -236,6 +316,7 @@ export default function World() {
     const r = pictures.current[front]!.getBoundingClientRect(), id = engine.current?.layers[front].touch(((e.clientX - r.left) / r.width) * ART.w, ((e.clientY - r.top) / r.height) * ART.h) ?? 0;
     return id ? Object.entries(live.current.scene?.regions ?? {}).find(([, v]) => v.id === id)?.[0] ?? null : null;
   };
+  const held = (e: ReactPointerEvent) => { const r = pictures.current[front]!.getBoundingClientRect(); return !!engine.current?.layers[front].holding(((e.clientX - r.left) / r.width) * ART.w, ((e.clientY - r.top) / r.height) * ART.h); };
   const onMove = (e: ReactPointerEvent) => {
     if (drag.current && box.tall && place === "valley") {
       const by = drag.current.x - e.clientX;
@@ -250,6 +331,7 @@ export default function World() {
     const wasDrag = drag.current?.moved;
     drag.current = null;
     if (wasDrag || live.current.busy) return;
+    if (isItem(place)) { if (!held(e)) go("table"); return; } // a press beside it puts it back
     const name = nameAt(e);
     if (name && TAKES(name)) take(name); else if (name) light(name, e.pointerType === "mouse" ? 0 : 3200);
   };
@@ -276,37 +358,49 @@ export default function World() {
       {[0, 1].map((i) => {
         const s = slots[i], b = boxes[i], used = i === front;
         return (
-          <div key={i} ref={(d) => { layers.current[i] = d; }} className={styles.layer} style={{ visibility: s && (used || moving) ? "visible" : "hidden" }} inert={!used || moving}>
+          <div key={i} ref={(d) => { layers.current[i] = d; }} className={styles.layer} style={{ visibility: s && used ? "visible" : "hidden" }} inert={!used || moving}>
             <div className={styles.window} style={{ height: b.height }}>
               <div
                 ref={(d) => { pictures.current[i] = d; }} className={styles.picture} data-gliding={gliding && used} data-point={!!hover && TAKES(hover)}
                 style={{ width: ART.w * b.scale, height: ART.h * b.scale, transform: `translate(${b.left}px, ${b.top}px)`, "--s": `${b.scale}px` } as CSSProperties}
                 onPointerMove={onMove} onPointerDown={onDown} onPointerUp={onUp} onPointerLeave={() => light(null)} onPointerCancel={() => { drag.current = null; }}
               >
-                <canvas ref={(c) => { canvases.current[i] = c; }} aria-hidden />
-                {s && used && ready && !moving && !sipping && Object.entries(SPOTS[s.place] ?? {}).map(([name, [x, y]]) => (
-                  <span key={name} className={styles.hint} data-shown={shown(name)} data-lit={name === hover} style={{ left: `${(x / ART.w) * 100}%`, top: `${(y / ART.h) * 100}%` }} aria-hidden>{HINTS[name]}</span>
+                <canvas ref={(c) => { if (c) panes.current[i].picture = c; }} aria-hidden />
+                <div ref={(d) => { if (d) panes.current[i].veil = d; }} className={styles.veil} />
+                <canvas ref={(c) => { if (c) panes.current[i].hands = c; }} className={styles.hands} aria-hidden />
+                {s && used && ready && !moving && !sipping && above(s.place, s.scene.regions).map(([name, x, y]) => (
+                  <span key={name} className={styles.hint} data-shown={shown(name)} data-lit={name === hover} style={{ left: `${(x / ART.w) * 100}%`, top: `${(y / ART.h) * 100}%` }} aria-hidden><Icon name={ICON[name]} size={place === "valley" ? 3 : 2} />{hint(name, sips, bites)}</span>
                 ))}
                 {/* the same objects for keyboards and screen readers */}
-                {s && used && Object.entries(s.scene.regions).filter(([name]) => TAKES(name)).map(([name, r]) => <Reach key={name} name={name} area={r} disabled={moving || sipping} onLight={light} onTake={take} />)}
-                {s && isItem(s.place) && <CloseUp item={s.place} frames={s.scene.frames} tall={b.tall} part={b.tall ? "picture" : undefined} />}
+                {s && used && !isItem(s.place) && Object.entries(s.scene.regions).filter(([name]) => TAKES(name)).map(([name, r]) => <Reach key={name} name={name} label={hint(name, sips, bites)} area={r} disabled={moving || sipping} onLight={light} onTake={take} />)}
+                {/* the real pages, screens and cards, lying on their things from the start */}
+                {i === seat && ITEMS.map((name) => {
+                  const f = FACE[name], held = inHand === name, live = held && s?.place === name && !moving;
+                  return <div key={name} ref={(d) => { surfaces.current[name] = d; }} className={styles.surface} data-held={held} data-live={live} inert={!live} style={{ left: `${(f.x / ART.w) * 100}%`, top: `${(f.y / ART.h) * 100}%`, width: `${(f.w / ART.w) * 100}%`, height: `${(f.h / ART.h) * 100}%` }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}><Surface item={name} /></div>;
+                })}
+                {s && used && isItem(s.place) && content && <Beside item={s.place} frames={content} tall={b.tall} part={b.tall ? "picture" : undefined} />}
               </div>
             </div>
           </div>
         );
       })}
 
+      {/* the view from halfway, only there during the walk */}
+      <div ref={between} className={styles.layer} style={{ visibility: "hidden" }} aria-hidden>
+        <div className={styles.picture}><canvas ref={(c) => { if (c) panes.current[2].picture = c; }} /><div ref={(d) => { if (d) panes.current[2].veil = d; }} hidden /><canvas ref={(c) => { if (c) panes.current[2].hands = c; }} hidden /></div>
+      </div>
+
       {place === "table" && box.tall && !moving && (
         <nav className={styles.menu} style={{ top: `calc(56px + ${box.height}px)` }} aria-label="On the table">
-          {ITEMS.map((name) => <button key={name} type="button" onClick={() => go(name)}>{HINTS[name]}</button>)}
+          {ITEMS.map((name) => <button key={name} type="button" onClick={() => go(name)}><Icon name={ICON[name]} />{HINTS[name]}</button>)}
         </nav>
       )}
-      {isItem(place) && scene && box.tall && !moving && <div className={styles.words} style={{ top: `calc(56px + ${box.height}px)` }}><CloseUp item={place} frames={scene.frames} tall part="words" /></div>}
+      {isItem(place) && content && box.tall && !moving && <div className={styles.words} style={{ top: `calc(56px + ${box.height}px)` }}><Beside item={place} frames={content} tall part="words" /></div>}
 
-      {place !== "valley" && !moving && !sipping && <button type="button" className={`${styles.plain} ${styles.leave}`} onClick={() => go(place === "table" ? "valley" : "table")}>{place === "table" ? "Stand up" : "Back to the table"}</button>}
+      {place !== "valley" && !moving && !sipping && <button type="button" className={`${styles.plain} ${styles.leave}`} onClick={() => go(place === "table" ? "valley" : "table")}><Icon name={place === "table" ? "chair" : "back"} />{place === "table" ? "Stand up" : "Back to the table"}</button>}
       <button type="button" data-sound className={styles.sound} aria-pressed={on} aria-label="Sound" title={on ? "Turn sound off" : "Turn sound on"} onClick={toggleSound}><Speaker on={on} /></button>
       <div className={styles.hours} role="group" aria-label="Time of day">
-        {HOURS.map((name, i) => <button key={name} type="button" aria-pressed={hour === i} onClick={() => pickHour(i)}>{name}</button>)}
+        {HOURS.map((name, i) => <button key={name} type="button" aria-pressed={hour === i} onClick={() => pickHour(i)}><Icon name={name.toLowerCase() as "dawn" | "day" | "dusk" | "night"} />{name}</button>)}
       </div>
       {status === "failed" && <p className={styles.notice} role="alert">This view couldn’t be loaded. Check your connection, then reload the page.</p>}
     </main>

@@ -14,18 +14,27 @@ type Sprite = Rect & {
   cross?: { from: number; to: number; secs: number; wait: number }; drift?: { x: number; y: number; secs: number }; mirrored?: boolean; hug?: boolean;
 };
 type Mirror = { meet: number; peak: number; curve: number; bend: number };
-type SceneFile = { width: number; height: number; base: PaletteData; over: PaletteData; regions?: Record<string, Region>; frames?: Record<string, Rect>; sprites?: Sprite[]; mirror?: Mirror };
-type Reel = { lift: number; tip: number; down: number; sprites: (Rect & { at: number })[]; data: Uint8Array };
+type Ramp = { lo: number; n: number };
+type SceneFile = { steam?: Ramp; /** The lightest white of the scene, whatever the hour. */ white: number; quads?: Record<string, number[]>; width: number; height: number; base: PaletteData; over: PaletteData; regions?: Record<string, Region>; frames?: Record<string, Rect>; sprites?: Sprite[]; mirror?: Mirror };
+type Shot = Rect & { at: number; k: number };
+/** Frames of one thing on the move. k is how much each is enlarged. */
+type Frames<T> = T & { sprites: Shot[]; data: Uint8Array };
+export type Lift = Frames<{ frames: Record<string, Rect>; /** Where its page lies, frame by frame. */ quads: number[][] }>;
+export type Sip = Frames<{ lift: number; tip: number; back: number; sips: number; steps: number[] }>;
+export type Pour = Frames<{ move: number; tip: number }>;
+export type Eat = Frames<{ back: number; go: number; down: number; up: number; mouth: number; in: number; out: number; surface: number[] }>;
 type Palette = { colors: Uint8Array; cycles: Float32Array };
 export type Scene = {
   width: number; height: number; base: Uint8Array; over: Uint8Array; map: Uint8Array | null; palettes: [Palette, Palette];
-  regions: Record<string, Region>; frames: Record<string, Rect>; sprites: Sprite[]; cells: Uint8Array | null; mirror: Mirror | null;
+  regions: Record<string, Region>; frames: Record<string, Rect>; sprites: Sprite[]; cells: Uint8Array | null; mirror: Mirror | null; steam: Ramp | null; white: number; quads: Record<string, number[]>;
   /** Pixels that change by themselves, and the pixels of each object. */
   live: Uint32Array; parts: Map<number, Uint32Array>;
 };
 /** What falls or drifts through a scene, and how far down the picture it may go. */
 export type Air = { rain: number; petals: number; floor: number };
 
+/** A 4 by 4 order for thinning a thing out dot by dot. */
+const FADE = [0.5, 8.5, 2.5, 10.5, 12.5, 4.5, 14.5, 6.5, 3.5, 11.5, 1.5, 9.5, 15.5, 7.5, 13.5, 5.5].map((v) => v / 16);
 const HOURS = 4, PAINT_MS = 1000 / 30, ABOVE = new Set([2, 8]);
 const bytes = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 const pack = (r: number, g: number, b: number) => (255 << 24) | (Math.min(255, b) << 16) | (Math.min(255, g) << 8) | Math.min(255, r);
@@ -55,7 +64,7 @@ async function loadScene(name: string): Promise<Scene> {
     const id = map?.[i];
     if (id && !ABOVE.has(id)) { const list = parts.get(id); if (list) list.push(i); else parts.set(id, [i]); }
   }
-  return { width, height, base, over, map, palettes, regions: file.regions ?? {}, frames: file.frames ?? {}, sprites: file.sprites ?? [], cells, mirror: file.mirror ?? null, live: Uint32Array.from(live), parts: new Map([...parts].map(([k, v]) => [k, Uint32Array.from(v)])) };
+  return { width, height, base, over, map, palettes, regions: file.regions ?? {}, frames: file.frames ?? {}, sprites: file.sprites ?? [], cells, mirror: file.mirror ?? null, steam: file.steam ?? null, white: file.white, quads: file.quads ?? {}, live: Uint32Array.from(live), parts: new Map([...parts].map(([k, v]) => [k, Uint32Array.from(v)])) };
 }
 
 /** This moment's 256 colours, as rows of r, g, b, a. */
@@ -80,24 +89,50 @@ export function loadCached(name: string) {
   if (!s) { s = loadScene(name); scenes.set(name, s); s.catch(() => scenes.delete(name)); }
   return s;
 }
-let reel: Promise<Reel> | null = null;
-export function loadSip() {
-  reel ??= Promise.all([get("sip.json").then((r) => r.json()), unpack("sip-sprites.bin")]).then(([file, data]) => ({ ...file, data: new Uint8Array(data) }));
-  reel.catch(() => { reel = null; });
-  return reel;
+const reels = new Map<string, Promise<unknown>>();
+export function loadReel<T>(name: string) {
+  let r = reels.get(name) as Promise<T> | undefined;
+  if (!r) {
+    r = Promise.all([get(`${name}.json`).then((f) => f.json()), unpack(`${name}-sprites.bin`)]).then(([file, data]) => ({ ...file, data: new Uint8Array(data) }) as T);
+    reels.set(name, r);
+    r.catch(() => reels.delete(name));
+  }
+  return r;
 }
 
 type Acting = { mode: "rest" | "enter" | "loop" | "leave"; i: number; next: number; wanted: boolean; until: number };
 
-/** One canvas and the scene on it. */
-function createLayer(canvas: HTMLCanvasElement, still: boolean) {
+/** Seconds since something began. A frame can be stamped a moment before the click that caused it, so never less than none. */
+const since = (start: number, now: number) => Math.max(0, now - start) / 1000;
+/** How full the cup is: 0 is the last drop, FULL is the brim. */
+const FULL = 9;
+type Cup = { fill: number; /** Bites taken from the croissant, up to four. */ bites: number };
+const LIFT_FPS = 30;
+/** For its first few frames a thing is still among the others on the table. */
+const UNDER = 4;
+type Held = { name: string; reel: Lift; start: number; down: boolean; done: () => void };
+type Drinking = { reel: Sip; sip: number; start: number; done: () => void };
+/** A croissant on its way round: which frame to show at each step, and when the bite happens. */
+type Eating = { reel: Eat; steps: { i: number; cut?: number }[]; bite: number; to: number; start: number; done: () => void };
+const EAT_FPS = 20;
+type Pouring = { reel: Pour; from: number; start: number; done: () => void };
+
+/** The picture, a veil that quietens it, and a clear sheet on top for whatever is in your hands. */
+export type Panes = { picture: HTMLCanvasElement; veil: HTMLElement; hands: HTMLCanvasElement };
+/** Told where the thing in your hands is at every frame, so its page can go with it; -1 is back on the table. */
+export type Follow = (name: string, frame: number) => void;
+/** The scene on one set of panes. */
+function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, still: boolean, mug: Cup, follow: Follow) {
   const screen = canvas.getContext("2d", { alpha: false })!, small = document.createElement("canvas"), art = small.getContext("2d", { alpha: false })!;
+  const over2 = sheet.getContext("2d")!, cell = document.createElement("canvas"), stamp = cell.getContext("2d")!;
   let image = new ImageData(1, 1), output = new Uint32Array(image.data.buffer), clean = new Uint32Array(1);
   let scene: Scene | null = null, enlarge = 1, columns: [number, number] = [0, 0], air: Air = { rain: 0, petals: 0, floor: 0 }, whole = true, key = "";
   const warmth = new Float32Array(16), warmthGoal = new Float32Array(16), acting = new Map<string, Acting>();
-  const mixed = new Float32Array(1024), over = new Float32Array(1024), colors = new Uint32Array(256), hazy = new Uint32Array(256), tint = new Uint32Array(256), keep = new Uint16Array(256);
+  const mixed = new Float32Array(1024), sunny = new Float32Array(1024), over = new Float32Array(1024), colors = new Uint32Array(256), hazy = new Uint32Array(256), tint = new Uint32Array(256), keep = new Uint16Array(256);
   const bright = Array.from({ length: 16 }, () => new Uint32Array(256));
-  let sipping: { reel: Reel; start: number; done: () => void } | null = null, rested: { reel: Reel; until: number } | null = null;
+  let held: Held | null = null, sipping: Drinking | null = null, pouring: Pouring | null = null, eating: Eating | null = null, steam = 1;
+  /* what the clear sheet shows: which frames, and a note of it so it is only redrawn when that changes */
+  let inHand: [r: { sprites: Shot[]; data: Uint8Array }, i: number, cut?: number][] = [], shownNote = "", papered = "", beat = 0;
 
   function fillLookups(s: Scene, time: number, wet: number, clock: number) {
     mixPalette(s.palettes[0], time, wet, clock, mixed);
@@ -108,12 +143,22 @@ function createLayer(canvas: HTMLCanvasElement, still: boolean) {
       colors[i] = pack(Math.round(r), Math.round(g), Math.round(b));
       hazy[i] = pack(Math.round(r + (air[0] - r) * far), Math.round(g + (air[1] - g) * far), Math.round(b + (air[2] - b) * far));
     }
+    // Pointing at something lets a little sun onto it. Middle tones rise and colours deepen, but
+    // nothing passes the white of the hour, so folds, plates and paper keep their shading.
+    if (warmth.some((k) => k >= 0.01)) mixPalette(s.palettes[0], time, wet * 0.65, clock, sunny);
+    const top = [0, 1, 2].map((j) => Math.max(1, mixed[s.white * 4 + j]));
+    const lift = (at: number, k: number) => {
+      const c = top.map((w, j) => { const v = mixed[at + j] + (sunny[at + j] - mixed[at + j]) * k; return w * Math.min(1, v / w) ** (1 - 0.24 * k); }), grey = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+      const [red, green, blue] = c.map((v, j) => Math.round(Math.min(top[j], Math.max(0, grey + (v - grey) * (1 + 0.16 * k)))));
+      return pack(red, green, blue);
+    };
     for (let r = 1; r < 16; r++) {
       const k = warmth[r];
       if (k < 0.01) continue;
-      for (let i = 0; i < 256; i++) bright[r][i] = pack(Math.round(mixed[i * 4] * (1 + 0.12 * k) + 26 * k), Math.round(mixed[i * 4 + 1] * (1 + 0.1 * k) + 22 * k), Math.round(mixed[i * 4 + 2] * (1 + 0.04 * k) + 8 * k));
+      for (let i = 0; i < 256; i++) bright[r][i] = lift(i * 4, k);
     }
     mixPalette(s.palettes[1], time, wet, clock, over);
+    if (s.steam) for (let i = s.steam.lo; i < s.steam.lo + s.steam.n; i++) over[i * 4 + 3] *= steam;
     for (let i = 0; i < 256; i++) {
       const a = over[i * 4 + 3] / 255;
       keep[i] = 256 - Math.round(a * 256);
@@ -130,11 +175,11 @@ function createLayer(canvas: HTMLCanvasElement, still: boolean) {
     const c = output[i], k = 1 - a;
     output[i] = pack(Math.round((c & 255) * k + r * a), Math.round(((c >> 8) & 255) * k + g * a), Math.round(((c >> 16) & 255) * k + b * a));
   }
-  function blit(s: Scene, data: Uint8Array, at: number, box: Rect, x0: number, y0: number, zoom: number, colorsOf: Uint32Array, clip: [number, number] = columns, flip = false, hug = false) {
+  function blit(s: Scene, data: Uint8Array, at: number, box: Rect, x0: number, y0: number, zoom: number, colorsOf: Uint32Array, clip: [number, number] = columns, flip = false, hug = false, fade = 0) {
     const m = s.mirror;
     for (let j = 0; j < box.h * zoom; j++) for (let i = 0; i < box.w * zoom; i++) {
       const c = data[at + ((j / zoom) | 0) * box.w + ((i / zoom) | 0)];
-      if (c === 255) continue;
+      if (c === 255 || (fade && FADE[(j & 3) * 4 + (i & 3)] < fade)) continue;
       const x = x0 + i;
       if (x < clip[0] || x >= clip[1] || x < columns[0] || x >= columns[1]) continue;
       let y = y0 + j;
@@ -142,6 +187,18 @@ function createLayer(canvas: HTMLCanvasElement, still: boolean) {
       if (flip && m) y = Math.round(2 * m.meet - y + m.curve * (x - m.peak) ** 2);
       if (y >= 0 && y < s.height) output[y * s.width + x] = colorsOf[c];
     }
+  }
+  const shot = (s: Scene, r: { sprites: Shot[]; data: Uint8Array }, i: number) => { const f = r.sprites[i]; blit(s, r.data, f.at, f, f.x * f.k, f.y * f.k, f.k, colors); };
+  /* something in your hands: which frame it is on, 0 on the table */
+  const reach = (h: Held, now: number) => { const last = h.reel.sprites.length - 1, i = Math.floor(since(h.start, now) * LIFT_FPS); return still ? (h.down ? -1 : last) : h.down ? last - 1 - i : Math.min(last, i); };
+  /* the kettle: how far through the pour it is */
+  function pourAt(p: Pouring, now: number) {
+    const { move, tip } = p.reel, t = since(p.start, now), over = move / 20, full = over + tip / 16, stay = (FULL - p.from) * 0.17 + 0.12, end = full + stay;
+    if (t < over) return { i: Math.floor(t * 20), level: p.from, stream: false };
+    if (t < full) return { i: move + Math.floor((t - over) * 16), level: p.from, stream: false };
+    if (t < end) return { i: move + tip - 1, level: Math.min(FULL, p.from + Math.floor((t - full) / 0.17)), stream: true };
+    const back = t - end, i = back < tip / 16 ? move + tip - 1 - Math.floor(back * 16) : move - 1 - Math.floor((back - tip / 16) * 20);
+    return { i, level: FULL, stream: false };
   }
   function company(s: Scene, now: number, clock: number) {
     if (!s.cells) return;
@@ -155,8 +212,17 @@ function createLayer(canvas: HTMLCanvasElement, still: boolean) {
         if (a.mode === "rest" && wants && q.enter) { a.mode = "enter"; a.i = 0; }
         else if (a.i >= list.length) { a.i = 0; if (a.mode === "enter") a.mode = "loop"; else if (a.mode === "loop" && !wants) a.mode = "leave"; else if (a.mode === "leave") a.mode = "rest"; }
       }
-      if (q.name === "cup" && (sipping || rested)) continue;
-      const frames = a.mode === "rest" ? q.rest : (q[a.mode] ?? q.rest), at = q.at + frames[a.i % frames.length] * q.w * q.h;
+      // things in your hands are not on the table, and their shadows go with them
+      const [what, shade] = q.name.split("-shadow"), lifted = shade !== undefined;
+      if (what === "coffee" && sipping && !lifted) continue;
+      let away = 0;
+      if (held?.name === what) { const i = reach(held, now); away = Math.min(1, (i + 1) / 9); if (!lifted) { if (i >= 0 && i < UNDER) shot(s, held.reel, i); if (i >= 0) continue; } }
+      if (pouring && what === "kettle") { const { i } = pourAt(pouring, now); away = Math.min(1, (i + 1) / 6); if (!lifted) { if (i >= 0 && i < 5) shot(s, pouring.reel, i); if (i >= 0) continue; } }
+      if (sipping && lifted && what === "coffee") away = 1;
+      if (eating && what === "croissant") { if (!lifted) continue; away = 1; }
+      if (what === "croissant" && lifted && mug.bites) away = 1;
+      if (away >= 1) continue;
+      const frames = a.mode === "rest" ? q.rest : (q[a.mode] ?? q.rest), cell = q.name === "coffee" ? mug.fill : q.name === "croissant" ? mug.bites : frames[a.i % frames.length], at = q.at + cell * q.w * q.h;
       let { x, y } = q, clip: [number, number] | undefined;
       if (q.cross) {
         const t = (clock % (q.cross.secs + q.cross.wait)) / q.cross.secs;
@@ -164,23 +230,63 @@ function createLayer(canvas: HTMLCanvasElement, still: boolean) {
         x = Math.round(q.cross.from + (q.cross.to - q.w - q.cross.from) * t); clip = [q.cross.to, q.cross.from];
       }
       if (q.drift) { const t = (clock / q.drift.secs) * Math.PI * 2; x += Math.round(q.drift.x * Math.sin(t)); y += Math.round(q.drift.y * Math.sin(t * 2.3)); }
-      blit(s, s.cells, at, q, x, y, 1, lookup(q.id), clip, false, q.hug);
+      blit(s, s.cells, at, q, x, y, 1, lookup(q.id), clip, false, q.hug, away);
       if (q.mirrored) blit(s, s.cells, at, q, x, y, 1, hazy, clip, true, q.hug);
     }
   }
-  /* the cup on its way to your mouth and back */
-  function sip(s: Scene, now: number) {
-    if (rested && now > rested.until) rested = null;
-    const draw = (r: Reel, i: number) => { const f = r.sprites[i]; blit(s, r.data, f.at, f, f.x * 2, f.y * 2, 2, colors); };
-    if (!sipping) { if (rested) draw(rested.reel, rested.reel.sprites.length - 1); return; }
-    const { reel: r, start, done } = sipping, t = (now - start) / 1000, up = r.lift / 17, tip = r.tip / 13, hold = 0.55, all = r.sprites.length;
-    if (t < up) draw(r, Math.min(r.lift - 1, Math.floor(t * 17)));
-    else if (t < up + tip) draw(r, r.lift + Math.min(r.tip - 1, Math.floor((t - up) * 13)));
-    else if (t < up + tip + hold) draw(r, r.lift + r.tip - 1);
-    else {
-      const i = r.lift + r.tip + Math.floor((t - up - tip - hold) * 17);
-      draw(r, Math.min(all - 1, i));
-      if (i >= all) { sipping = null; rested = { reel: r, until: now + 4000 }; done(); }
+  /** Whatever is off the table is drawn last, in front of everything. */
+  function hands(now: number) {
+    inHand = [];
+    const show = (r: { sprites: Shot[]; data: Uint8Array }, i: number) => { inHand.push([r, i]); };
+    if (held) {
+      const h = held, i = reach(h, now), last = h.reel.sprites.length - 1;
+      if (i >= UNDER) show(h.reel, i);
+      follow(h.name, i);
+      if (h.down ? i < 0 : i === last) { if (h.down) held = null; h.done(); }
+    }
+    if (pouring) {
+      const p = pouring, { i, level, stream } = pourAt(p, now);
+      mug.fill = level;
+      if (stream) show(p.reel, p.reel.move + p.reel.tip + level);
+      if (i >= 5) show(p.reel, i);
+      if (i < 0) { pouring = null; p.done(); }
+    }
+    if (eating) {
+      const { reel: r, steps, bite, start, done } = eating, n = Math.floor(since(start, now) * EAT_FPS);
+      if (n >= bite) mug.bites = eating.to;
+      if (n < steps.length) { const step = steps[n]; if (step.i >= 0) inHand.push([r, step.i, step.cut]); } else { eating = null; done(); }
+    }
+    if (sipping) {
+      const { reel: r, sip, start, done } = sipping, t = since(start, now), up = r.lift / 18, tip = up + r.tip / 13, hold = tip + 0.5, back = hold + r.back / 14, turn = (r.sips + 1) * r.lift + sip * (r.tip + r.back);
+      if (t < up) show(r, sip * r.lift + Math.floor(t * 18));
+      else if (t < tip) show(r, turn + Math.floor((t - up) * 13));
+      else if (t < hold) show(r, turn + r.tip - 1);
+      else {
+        mug.fill = r.steps[sip + 1];
+        const i = r.lift - 1 - Math.floor((t - back) * 18);
+        if (t < back) show(r, turn + r.tip + Math.floor((t - hold) * 14));
+        else if (i >= 0) show(r, (sip + 1) * r.lift + i);
+        else { sipping = null; show(r, (sip + 1) * r.lift); done(); }
+      }
+    }
+  }
+
+  /** Puts those frames on the clear sheet, with a soft shadow under anything held still. */
+  function lay(s: Scene, mark: string) {
+    const note = inHand.length ? `${inHand.map(([r, i]) => `${r.data.length}.${i}`).join()} ${mark} ${enlarge}` : "";
+    if (note === shownNote) return;
+    shownNote = note;
+    const size = inHand[0]?.[0].sprites[inHand[0][1]].k === 1 || !inHand.length ? enlarge : 1, w = s.width * size, h = s.height * size; // frames in motion are half size already
+    if (sheet.width !== w || sheet.height !== h) { sheet.width = w; sheet.height = h; } else over2.clearRect(0, 0, w, h);
+    over2.imageSmoothingEnabled = false;
+    for (const [r, i, cut] of inHand) {
+      const f = r.sprites[i], tall = cut === undefined ? f.h : Math.max(1, Math.min(f.h, Math.round(cut / f.k) - f.y)), // what is under the coffee is not seen
+         bit = stamp.createImageData(f.w, tall), out = new Uint32Array(bit.data.buffer), n = f.w * tall;
+      for (let p = 0; p < n; p++) { const c = r.data[f.at + p]; if (c !== 255) out[p] = colors[c]; }
+      cell.width = f.w; cell.height = tall;
+      stamp.putImageData(bit, 0, 0);
+      if (held) { over2.shadowColor = "rgba(28, 42, 92, 0.34)"; over2.shadowBlur = 26 * size; over2.shadowOffsetY = 12 * size; } else over2.shadowColor = "transparent";
+      over2.drawImage(cell, f.x * f.k * size, f.y * f.k * size, f.w * f.k * size, tall * f.k * size);
     }
   }
 
@@ -219,25 +325,29 @@ function createLayer(canvas: HTMLCanvasElement, still: boolean) {
   return {
     canvas,
     get scene() { return scene; },
-    get busy() { return !!sipping; },
+    get busy() { return !!sipping || !!pouring || !!eating || !!held; },
     set(s: Scene, inAir: Air) {
       scene = s; air = inAir; columns = [0, s.width]; whole = true;
-      warmth.fill(0); warmthGoal.fill(0); acting.clear(); sipping = null; rested = null;
+      warmth.fill(0); warmthGoal.fill(0); acting.clear(); held = null; sipping = null; pouring = null; eating = null; steam = 1; inHand = []; curtain.style.opacity = "0";
       if (small.width !== s.width || small.height !== s.height) { small.width = s.width; small.height = s.height; image = art.createImageData(s.width, s.height); output = new Uint32Array(image.data.buffer); clean = new Uint32Array(output.length); }
     },
-    frame(scale: number, from: number, to: number) {
+    /** plain skips the doubling, for pictures that are about to be shown small. */
+    frame(scale: number, from: number, to: number, plain = false) {
       if (!scene) return;
       // enlarge by a whole number first so the dither stays even; CSS does the rest
-      enlarge = scale * Math.min(devicePixelRatio || 1, 2) > 1.12 ? 2 : 1;
+      enlarge = !plain && scale * Math.min(devicePixelRatio || 1, 2) > 1.12 ? 2 : 1;
       columns = [Math.max(0, Math.floor(from) - 2), Math.min(scene.width, Math.ceil(to) + 2)];
       whole = true;
+      if (scene.steam && sheet.width !== scene.width * enlarge) { sheet.width = scene.width * enlarge; sheet.height = scene.height * enlarge; shownNote = ""; } // ready before it is needed
     },
     touch(x: number, y: number) {
-      if (!scene?.map) return 0;
+      if (!scene || held) return 0;
+      const { sprites, cells, map } = scene;
       for (const r of [0, 5, 11]) for (const [dx, dy] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) {
         const X = Math.round(x + dx), Y = Math.round(y + dy);
         if (X < 0 || Y < 0 || X >= scene.width || Y >= scene.height) continue;
-        const id = scene.map[Y * scene.width + X];
+        for (let n = sprites.length - 1; cells && n >= 0; n--) { const q = sprites[n], i = X - q.x, j = Y - q.y; if (q.id && i >= 0 && j >= 0 && i < q.w && j < q.h && cells[q.at + q.rest[0] * q.w * q.h + j * q.w + i] !== 255) return q.id; }
+        const id = map?.[Y * scene.width + X];
         if (id && !ABOVE.has(id)) return id;
       }
       return 0;
@@ -247,12 +357,43 @@ function createLayer(canvas: HTMLCanvasElement, still: boolean) {
     stir(id: number, on: boolean, now: number, ms = 0) {
       for (const q of scene?.sprites ?? []) if (q.id === id && q.enter) { const a = acting.get(q.name); if (a) { a.wanted = on; if (ms) a.until = now + ms; if (on && a.mode === "rest") a.next = 0; } }
     },
-    drink(r: Reel, now: number) { return new Promise<void>((done) => { sipping = { reel: r, start: now, done }; rested = null; }); },
+    /** Is this spot on the thing you are holding? */
+    holding(x: number, y: number) {
+      if (!held) return false;
+      const f = held.reel.sprites[held.reel.sprites.length - 1], i = Math.floor(x / f.k) - f.x, j = Math.floor(y / f.k) - f.y;
+      return i >= 0 && j >= 0 && i < f.w && j < f.h && held.reel.data[f.at + j * f.w + i] !== 255;
+    },
+    pickUp(name: string, reel: Lift, now: number) { return new Promise<void>((done) => { held = { name, reel, start: now, down: false, done }; }); },
+    putDown(now: number) { return new Promise<void>((done) => { if (held) held = { ...held, start: now, down: true, done }; else done(); }); },
+    /** One sip of three. */
+    drink(reel: Sip, now: number) { return new Promise<void>((done) => { const sip = reel.steps.indexOf(mug.fill); if (sip < 0 || sip >= reel.sips) done(); else sipping = { reel, sip, start: now, done }; }); },
+    /** One bite of four: by way of the coffee when there is some, straight up when there is none. */
+    eat(reel: Eat, now: number) {
+      return new Promise<void>((done) => {
+        const b = mug.bites, trip = reel.go + reel.down + reel.up + reel.mouth, way = 4 * reel.back + b * trip, into = 4 * (reel.back + trip), away = into + 8 * reel.in, wet = mug.fill > 0, steps: { i: number; cut?: number }[] = [];
+        if (b > 3) { done(); return; }
+        if (wet) for (let i = 0; i < trip; i++) {
+          const dip = i >= reel.go && i < reel.go + reel.down + reel.up, step = { i: way + i, cut: dip ? reel.surface[mug.fill] : undefined };
+          for (let n = i === reel.go + reel.down - 1 ? 8 : 1; n > 0; n--) steps.push(step); // let it soak a moment
+        } else for (let i = reel.back - 1; i >= 0; i--) steps.push({ i: b * reel.back + i });
+        for (let i = 0; i < reel.in; i++) steps.push({ i: into + (wet ? 0 : 4 * reel.in) + b * reel.in + i });
+        for (let n = 0; n < 5; n++) steps.push(steps[steps.length - 1]);
+        const bite = steps.length;
+        if (b < 3) { for (let i = 0; i < reel.out; i++) steps.push({ i: away + (b + 1) * reel.out + i }); for (let n = 0; n < 5; n++) steps.push(steps[steps.length - 1]); for (let i = 1; i < reel.back; i++) steps.push({ i: (b + 1) * reel.back + i }); }
+        eating = { reel, steps, bite, to: b + 1, start: now, done };
+      });
+    },
+    refill(reel: Pour, now: number) { return new Promise<void>((done) => { pouring = { reel, from: mug.fill, start: now, done }; }); },
     paint(now: number, dt: number, time: number, wet: number, clock: number) {
       const s = scene;
       if (!s) return;
+      // while something large is moving in front, the table behind it is redrawn less often
+      const rushing = sipping ? since(sipping.start, now) > 0.1 : eating ? since(eating.start, now) > 0.15 : held ? !still && (held.down ? reach(held, now) > UNDER : reach(held, now) > UNDER && reach(held, now) < held.reel.sprites.length - 1) : false;
+      if (!rushing) beat = 0; else if (beat++ % 8) { hands(now); lay(s, key); return; }
       const moved: number[] = [];
       for (let r = 1; r < 16; r++) { const gap = warmthGoal[r] - warmth[r]; if (Math.abs(gap) > 0.004) { warmth[r] += gap * (still ? 1 : 1 - Math.exp(-dt * 11)); moved.push(r); } else warmth[r] = warmthGoal[r]; }
+      const near = (goal: number, v: number, speed: number) => (still || Math.abs(goal - v) < 0.004 ? goal : v + (goal - v) * (1 - Math.exp(-dt * speed)));
+      steam = near(sipping || mug.fill === 0 ? 0 : 1, steam, 4);
       fillLookups(s, time, wet, clock);
       const mark = `${time.toFixed(3)} ${wet.toFixed(3)}`, [x0, x1] = columns;
       if (whole || mark !== key) { for (let y = 0; y < s.height; y++) for (let i = y * s.width + x0, end = y * s.width + x1; i < end; i++) settle(s, i); whole = false; key = mark; }
@@ -260,7 +401,11 @@ function createLayer(canvas: HTMLCanvasElement, still: boolean) {
       output.set(clean);
       company(s, now, clock);
       if (!still) weather(s, dt, wet);
-      sip(s, now);
+      hands(now); lay(s, mark);
+      // the veil and the paper cards are the same white as everything else in the scene
+      const paper = `rgb(${[0, 1, 2].map((j) => Math.round(mixed[s.white * 4 + j])).join()})`;
+      if (paper !== papered) { papered = paper; curtain.parentElement!.style.setProperty("--paper", paper); }
+      curtain.style.opacity = held && !held.down ? "0.46" : "0";
       art.putImageData(image, 0, 0, x0, 0, x1 - x0, s.height);
       const w = s.width * enlarge, h = s.height * enlarge;
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -272,9 +417,9 @@ function createLayer(canvas: HTMLCanvasElement, still: boolean) {
 export type Layer = ReturnType<typeof createLayer>;
 export type Engine = ReturnType<typeof createEngine>;
 
-/** Two layers, so one scene can grow out of another. Only the one in use keeps moving. */
-export function createEngine(canvases: [HTMLCanvasElement, HTMLCanvasElement], still: boolean) {
-  const layers = canvases.map((c) => createLayer(c, still)) as [Layer, Layer];
+/** Two layers, so one scene can grow out of another, and a third for the distance in between. Only the one in use keeps moving. */
+export function createEngine(panes: [Panes, Panes, Panes], still: boolean, follow: Follow) {
+  const mug: Cup = { fill: FULL, bites: 0 }, layers = panes.map((c) => createLayer(c, still, mug, follow)) as [Layer, Layer, Layer];
   let front = 0, time = 0, timeGoal = 0, wet = 0, wetGoal = 0, clock = 0, last = 0, painted = 0, raf = 0, awake = true, dead = false, stale = true;
   function frame(now: number) {
     raf = 0;
@@ -285,9 +430,9 @@ export function createEngine(canvases: [HTMLCanvasElement, HTMLCanvasElement], s
     const ease = (goal: number, v: number, speed: number) => (still || Math.abs(goal - v) < 0.0015 ? goal : v + (goal - v) * (1 - Math.exp(-dt * speed)));
     time = ease(timeGoal, time, 3); wet = ease(wetGoal, wet, 1.2);
     if (stale || now - painted >= PAINT_MS - 4) {
-      const since = Math.min(0.1, painted ? (now - painted) / 1000 : 0);
+      const gap = Math.min(0.1, painted ? (now - painted) / 1000 : 0);
       painted = now; stale = false;
-      layers[front].paint(now, since, time, wet, clock);
+      layers[front].paint(now, gap, time, wet, clock);
     }
     if (!still || time !== timeGoal || layers[front].busy) request();
   }
@@ -297,6 +442,7 @@ export function createEngine(canvases: [HTMLCanvasElement, HTMLCanvasElement], s
     /** Puts a scene on the layer behind and paints it once, ready to be zoomed into. */
     async prepare(i: number, name: string, air: Air) {
       const s = await loadCached(name);
+      if (name === "valley") { mug.fill = FULL; mug.bites = 0; }
       if (!dead) { layers[i].set(s, air); layers[i].paint(performance.now(), 0, time, wet, clock); }
       return s;
     },

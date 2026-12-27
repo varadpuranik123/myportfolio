@@ -132,6 +132,7 @@ export class Sheet {
     dabs.sort((p, q) => p[2] - q[2]);
     for (const [x, y, v] of dabs) {
       const w = Math.max(1, Math.round(size * (0.7 + 0.6 * hash3(x | 0, y | 0, 5))));
+      if (w > 4) { for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) if (Math.hypot(i - w / 2 + 0.5, (j - w / 2 + 0.5) * 1.15) < w / 2) this.dab(x + i, y + j, ramp, v + 0.05 - 0.16 * (j / w)); continue; }
       for (let j = 0; j < Math.max(1, w - 1); j++) for (let i = 0; i < w; i++) if (!(w > 2 && (i === 0 || i === w - 1) && (j === 0 || j === w - 2) && hash3(i, j, x | 0) > 0.4)) this.dab(x + i, y + j, ramp, v - j * 0.07);
     }
   }

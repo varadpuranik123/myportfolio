@@ -1,7 +1,7 @@
 // The first view. A whole valley, its exact mirror hanging above it, and a table for two.
 import { clamp, smooth, fract, hash1, hash3, noise3, fbm, ridged, bayer, gradient, mixRgb, hex, pick, pickCycle, norm, dot } from "./lib.mjs";
 import { WeatherPalette, Sheet, grade } from "./paint.mjs";
-import { W, H, F, CX, HZ, PEAK, MEET, FAR, bend, river, rwide, lake, terrain, wild, cast, project, seen, MOUNDS } from "./land.mjs";
+import { W, H, F, CX, HZ, PEAK, MEET, FAR, bend, river, rwide, lake, terrain, wild, cast, project, seen, view, MOUNDS } from "./land.mjs";
 
 export const width = W, height = H;
 export const regions = { table: 1, above: 2, dog: 3, horses: 4, cat: 5, ducks: 6 };
@@ -17,8 +17,6 @@ const WETSKY = { dawn: ["#f4eeee", "#cfc8d4", "#9ca0bc"], day: ["#f8fcfc", "#cfe
 const HEAT = ["#c83c2c", "#ff7430", "#ffb454", "#ffe8a8", "#ffffff"];
 const pulse = (i, n, p) => Math.pow(0.5 + 0.5 * Math.cos((i / n) * Math.PI * 2), p);
 const skyAt = (time, t, w) => gradient(w === "rain" ? WETSKY[time] : SKY[time], t);
-// seen from the chair these are bread, coffee and a toy under the bulbs
-const hand = (n, stops) => (process.env.SCENE === "table" ? B.cosy(n, stops) : B.lit(n, stops));
 
 export const R = {
   sky: B.ramp(18, (time, t, _, w) => skyAt(time, t, w)),
@@ -37,18 +35,22 @@ export const R = {
   thatch: B.lit(5, ["#7c5c34", "#c49c5c", "#ecd090", "#fff4cc"]),
   oak: B.cosy(8, ["#54301c", "#a4683c", "#e0a464", "#ffe0ac"]),
   bark: B.lit(7, ["#28201f", "#5c4640", "#94786c", "#d4bcac"]),
-  red: hand(8, ["#8c1818", "#e03c2c", "#ff7850", "#ffc4a4"]),
+  red: B.lit(8, ["#8c1818", "#e03c2c", "#ff7850", "#ffc4a4"]),
   gold: B.lit(7, ["#b07810", "#f0b41c", "#ffe04c", "#fffac4"]),
-  soil: hand(7, ["#301c14", "#7c5438", "#c89c70", "#f4dcb4"]),
+  soil: B.lit(7, ["#301c14", "#7c5438", "#c89c70", "#f4dcb4"]),
   bloom: B.lit(12, ["#b48cac", "#ecc0d4", "#fde8f0", "#ffffff", "#ffffff"]),
   hide: B.lit(6, ["#4c2418", "#8c4c2c", "#cc8450", "#f4c490"]),
   fur: B.cosy(7, ["#a05818", "#ec9434", "#ffc478", "#fffaf0"]),
   dark: B.cosy(5, ["#101018", "#2c2c38", "#646474"]),
   silver: B.cosy(10, ["#5c6c8c", "#a0b0c8", "#dce6f2", "#ffffff"]),
-  bread: hand(8, ["#7c3010", "#d07024", "#f8b04c", "#ffe4a4"]),
+  bread: B.cosy(8, ["#7c3010", "#d07024", "#f8b04c", "#ffe4a4"]),
+  toy: B.cosy(8, ["#8c1818", "#e03c2c", "#ff7850", "#ffc4a4"]),
+  coffee: B.cosy(9, ["#1c0c06", "#4a2210", "#8a4c22", "#cc8c4c", "#f6dcb0"]),
   lamp: B.ramp(3, (time, _, i, w) => mixRgb(hex(["#ffe08c", "#ffc05c", "#fff4c8"][i]), hex("#7c8cac"), time === "day" && w === "sun" ? 0.8 : 0)),
-  fall: B.ramp(10, (time, _, i, w) => grade(mixRgb(hex("#a4d4f0"), hex("#ffffff"), [1, 0.9, 0.6, 0.3, 0.55, 0.85, 1, 0.7, 0.35, 0.75][i]), time, w), 8),
 };
+// the handheld: clear violet plastic, and what shows through it
+R.violet = B.cosy(9, ["#33206c", "#6c4cb0", "#a48cdc", "#d2c6f2", "#f6f2ff"]);
+R.board = B.cosy(5, ["#241a38", "#2c5c64", "#4c9484", "#9cc8ac", "#f0dca0"]);
 const EVENING = { dawn: 0.45, day: 0.1, dusk: 0.9, night: 1 };
 export const O = {
   none: V.ramp(1, () => [0, 0, 0, 0]),
@@ -56,6 +58,7 @@ export const O = {
   mist: V.ramp(14, (time, _, i, w) => [...grade([255, 255, 255], time, w), (w === "rain" ? 0.7 : 0.55) * (0.5 + 0.5 * pulse(i, 14, 1))], 1.2),
   glint: V.ramp(12, (_, __, i) => [255, 255, 255, 0.9 * pulse(i, 12, 3)], 5),
   steam: V.ramp(12, (_, __, i) => [255, 255, 255, 0.7 * pulse(i, 12, 1.4)], 4),
+  steamMug: V.ramp(12, (_, __, i) => [255, 255, 255, 0.7 * pulse(i, 12, 1.4)], 4),
   bulb: V.ramp(8, (time, _, i, w) => [255, 232, 160, Math.max(EVENING[time], w === "rain" ? 0.6 : 0) * [1, 0.92, 0.85, 0.95, 1, 0.9, 0.96, 0.88][i]], 3),
   halo: V.ramp(4, (time, _, i, w) => [255, 208, 124, Math.max(EVENING[time] - 0.1, w === "rain" ? 0.35 : 0) * [0.1, 0.22, 0.36, 0.5][i]]),
   bolt: V.ramp(20, (_, __, i) => [...gradient(["#ff7a3c", "#ffffff"], pulse(i, 20, 5)), pulse(i, 20, 3)], 15),
@@ -78,14 +81,14 @@ function canopy(X, z, g) {
   return best > 0 ? tone : 0.1;
 }
 /** Is this ground water, farmland, forest or rock? */
-function ground(X, z, x, y) {
+function ground(X, z, x, y, wx, wy) {
   const h = terrain(X, z), far = z > 760 || z > 520 && bayer(x, y) < (z - 520) / 240, fine = hash3(x, y, 12);
   if (h < -0.3) {
     // still water: the mountain and the sky upside down, broken by a breeze
-    const yy = 2 * (HZ + bend(x)) - y + (noise3(x * 0.02, y * 0.7, 2) - 0.5) * 5, wob = x + (noise3(x * 0.02, y * 0.6, 6) - 0.5) * 12;
-    const breeze = noise3(X * 0.02, z * 0.012, 1), sun = Math.exp(-(((wob - PEAK) / (16 + 0.05 * Math.abs(y - HZ))) ** 2));
+    const yy = 2 * (HZ + bend(wx)) - wy + (noise3(wx * 0.02, wy * 0.7, 2) - 0.5) * 5, wob = wx + (noise3(wx * 0.02, wy * 0.6, 6) - 0.5) * 12;
+    const breeze = noise3(X * 0.02, z * 0.012, 1), sun = Math.exp(-(((wob - PEAK) / (16 + 0.05 * Math.abs(wy - HZ))) ** 2));
     if (lake(X, z) && yy > fuji(wob)) return [pick(R.rockFar, 0.42 + 0.3 * smooth(fuji(wob), HZ, yy), x, y), breeze > 0.6 ? pickCycle(O.glint, z * 0.01 + breeze * 3, x, y) : 0];
-    return [pick(R.water, 0.86 - 0.42 * clamp((HZ - yy) / 300) + 0.16 * sun, x, y), breeze > 0.66 && noise3(x * 0.05, y * 0.9, 9) > 0.45 || sun > bayer(x, y) * 1.6 ? pickCycle(O.glint, z * 0.013 + breeze * 3 + fine * 0.2, x, y) : 0];
+    return [pick(R.water, 0.86 - 0.42 * clamp((HZ - yy) / 300) + 0.16 * sun, x, y), breeze > 0.66 && noise3(wx * 0.05, wy * 0.9, 9) > 0.45 || sun > bayer(x, y) * 1.6 ? pickCycle(O.glint, z * 0.013 + breeze * 3 + fine * 0.2, x, y) : 0];
   }
   const e = 0.7 + z * 0.0035, n = norm([terrain(X - e, z) - terrain(X + e, z), 2 * e, terrain(X, z - e) - terrain(X, z + e)]), lam = clamp(dot(n, SUN));
   const steep = Math.hypot(wild(X - 5, z) - wild(X + 5, z), wild(X, z - 5) - wild(X, z + 5)) / 10;
@@ -94,7 +97,7 @@ function ground(X, z, x, y) {
     const crack = ridged(X * 0.05, h * 0.03, z * 0.05, 3);
     return [pick(far ? R.rockFar : R.rock, 0.06 + 0.5 * lam + 0.5 * (crack - 0.5), x, y), 0];
   }
-  if (z > FAR || (h > 60 && patch > 0.34) || (h > 10 && moist < 0.44) || patch > 0.63) return [pick(far ? R.woodFar : R.wood, canopy(X, z, 4.6 + z * 0.006) * (0.62 + 0.56 * lam) + 0.06 + (z < 420 ? 0.34 * (noise3(x * 0.42, y * 0.5, 7) - 0.5) : 0), x, y), 0];
+  if (z > FAR || (h > 60 && patch > 0.34) || (h > 10 && moist < 0.44) || patch > 0.63) return [pick(far ? R.woodFar : R.wood, canopy(X, z, 4.6 + z * 0.006) * (0.62 + 0.56 * lam) + 0.06 + (z < 420 ? 0.34 * (noise3(wx * 0.42, wy * 0.5, 7) - 0.5) : 0), x, y), 0];
   if (h > 3.6 && moist > 0.44) {
     // terraces: water on the flats, grass on the banks
     const plot = hash3(Math.floor(h / 3.6 + 0.02), Math.floor(X * 0.016 + z * 0.01), 5);
@@ -125,7 +128,7 @@ function mountain(x, y) {
 }
 /** Banks of white cloud filling the gap between the worlds. */
 function clouds(x, y) {
-  const m = MEET - 6 + 0.00001 * (x - PEAK) ** 2, off = Math.abs(x - PEAK), band = Math.exp(-(((y - m) / (46 + 0.075 * off)) ** 2)) * smooth(70, 420, off);
+  const m = MEET - 4 + 0.000055 * (x - PEAK) ** 2, off = Math.abs(x - PEAK), band = Math.exp(-(((y - m) / (46 + 0.075 * off)) ** 2)) * smooth(70, 420, off);
   const puff = 1 - ridged(x * 0.0072 + 3, y * 0.0135, 2, 5), n = 0.55 * fbm(x * 0.0062, y * 0.013, 5, 5) + 0.45 * puff, up = 0.55 * fbm(x * 0.0062 - 0.03, (y - 9) * 0.013, 5, 5) + 0.45 * (1 - ridged(x * 0.0072 + 2.97, (y - 9) * 0.0135, 2, 5));
   return { cover: smooth(0.62, 0.42, n / (0.35 + band * 1.1)) * smooth(0.05, 0.3, band), light: 0.66 + (up - n) * 3.4 };
 }
@@ -138,9 +141,9 @@ function sky(x, y) {
 
 /** One pixel of the lower world. The third value marks land (1) against sky (0). */
 export function pixel(x, y) {
-  const z = y > 40 ? cast(x, y) : -1;
+  const wx = view.x + x / view.z, wy = view.y + y / view.z, z = wy > 40 ? cast(wx, wy) : -1;
   if (z > 0) {
-    const X = ((x - CX) * z) / F, [c, o] = ground(X, z, x, y), haze = 0.62 * (1 - Math.exp(-Math.max(0, z - 260) / 1700)), low = smooth(34, 0, terrain(X, z)) * smooth(0.5, 0.72, fbm(X * 0.004, z * 0.003, 21, 3)) * smooth(420, 700, z);
+    const X = ((wx - CX) * z) / F, [c, o] = ground(X, z, x, y, wx, wy), haze = 0.62 * (1 - Math.exp(-Math.max(0, z - 260) / 1700)), low = smooth(34, 0, terrain(X, z)) * smooth(0.5, 0.72, fbm(X * 0.004, z * 0.003, 21, 3)) * smooth(420, 700, z);
     if (haze > bayer(x + 2, y + 1) * 1.1 && terrain(X, z) > 0) return [pick(R.cloud, 0.55 + 0.2 * hash3(x, y, 3), x, y), o, 1];
     return [c, low * 0.9 > bayer(x + 1, y) ? pickCycle(O.mist, x * 0.004 + y * 0.03, x, y) : o, 1];
   }
@@ -210,45 +213,46 @@ function house(s, x, y, u, kind, w, seed) {
 const TRACK = { z: 540, h: 33, x0: -470, x1: 520 };
 /** Fills the valley, far things first. */
 export function settle(s) {
+  const wide = view.z === 1, far = view.z < 4; // far-off things are not in every view
   const things = [], add = (z, f) => things.push([z, f]);
-  const place = (X, z, f, h = terrain(X, z)) => { if (seen(X, h + 5, z)) add(z, () => { const [x, y, u] = project(X, h, z); f(x, y, u); }); };
+  const place = (X, z, f, h = terrain(X, z)) => { const [x, y, u] = project(X, h, z); if (x > -14 * u && x < W + 14 * u && y > -9 * u && y < H + 30 * u && seen(X, h + 5, z)) add(z, () => f(x, y, u)); };
   const crown = (X, z, r, ramp, seed, tone = 0.55) => place(X, z, (x, y, u) => {
     const pr = r * u;
     if (pr > 3) s.branch(x, y, pr * 0.13, x, y - pr * 0.8, pr * 0.08, R.bark, seed);
-    s.crown(x, y - pr * 1.25, pr, pr * 0.86, ramp, seed, { size: Math.max(1, Math.min(4, pr * 0.1)), tone, density: 1.5, gaps: 0.05 });
+    s.crown(x, y - pr * 1.25, pr, pr * 0.86, ramp, seed, { size: Math.max(1, Math.min(view.z > 1 ? 9 : 4, pr * 0.1)), tone, density: 1.5, gaps: 0.05 });
   });
   // towns: many small roofs, tight together, trees between them
   const town = (X, z, n, wide, seed) => { for (let i = 0; i < n; i++) { const a = hash1(seed + i * 3) * 6.283, q = Math.sqrt(hash1(seed + i * 3 + 1)), hx = X + Math.cos(a) * q * wide, hz = z + Math.sin(a) * q * wide * 0.8; if (lake(hx, hz) || Math.abs(hx - river(hz)) < rwide(hz) + 7) continue; if (i % 4 === 3) crown(hx, hz, 4 + 2 * hash1(i + seed), i % 8 === 3 ? R.bloom : R.wood, seed + i); else place(hx, hz, (x, y, u) => house(s, x, y, u, i % 5 === 0 ? 2 : i % 3 === 0 ? 1 : 0, 3.6 + 2.2 * hash1(seed + i * 3 + 2), i)); } };
   town(-128, 268, 13, 34, 100); town(104, 300, 16, 40, 200); town(-150, 430, 22, 52, 300); town(190, 610, 26, 80, 400); town(-190, 760, 40, 110, 500); town(60, 700, 26, 80, 600); town(330, 800, 40, 130, 700); town(-420, 860, 40, 120, 800); town(240, 370, 14, 36, 900); town(-60, 560, 18, 46, 1000);
-  for (let i = 0; i < 90; i++) { const X = (hash1(i + 60) - 0.5) * 3000, z = FAR + 40 + 260 * hash1(i + 160); place(X, z, (x, y) => { box(s, x - 1, y - 3, x + 2, y, R.white, 0.95); s.dab(x, y - 4, R.tileRed, 0.6); s.dab(x + 1, y - 4, R.tileRed, 0.6); }); }
+  for (let i = 0; wide && i < 90; i++) { const X = (hash1(i + 60) - 0.5) * 3000, z = FAR + 40 + 260 * hash1(i + 160); place(X, z, (x, y) => { box(s, x - 1, y - 3, x + 2, y, R.white, 0.95); s.dab(x, y - 4, R.tileRed, 0.6); s.dab(x + 1, y - 4, R.tileRed, 0.6); }); }
   // cherry trees all along the river, and loose woods
   for (let z = 150; z < 880; z += 9 + z * 0.012) for (const k of [-1, 1]) { const j = hash3(z | 0, k, 1); if (j > 0.24) crown(river(z) + k * (rwide(z) + 7 + 7 * j), z + 5 * j, 4.4 + 2.6 * j, R.bloom, (z | 0) + k, 0.62); }
   for (let i = 0; i < 210; i++) { const z = 170 + 620 * Math.pow(hash1(i + 2000), 1.3), X = (hash1(i + 2300) - 0.5) * z * 1.6; if (!lake(X, z) && Math.abs(X - river(z)) > rwide(z) + 16) crown(X, z, 3.4 + 3.4 * hash1(i + 2600), i % 6 === 0 ? R.bloom : R.wood, i + 4000, 0.5); }
   // the near woods, tree by tree
   for (let i = 0; i < 1500; i++) { const z = 88 + 190 * Math.pow(hash1(i + 7000), 0.8), X = (hash1(i + 8600) - 0.5) * z * 1.75; if (fbm(X * 0.011, z * 0.011, 14, 4) > 0.6 && Math.abs(X - river(z)) > rwide(z) + 9 && terrain(X, z) < 60) crown(X, z, 2.6 + 1.6 * hash1(i + 9100), i % 23 === 0 ? R.bloom : R.wood, i + 6000, 0.5); }
   const [cx, cz, ch] = MOUNDS.castle, [px, pz, ph] = MOUNDS.pagoda;
-  add(cz, () => { const [x, y, u] = project(cx, ch, cz); castle(s, x, y + 2 * u, u * 1.75); });
+  add(cz, () => { const [x, y, u] = project(cx, ch, cz); castle(s, x, y + 2 * u, u * 1.62); });
   for (let i = 0; i < 26; i++) { const a = (i / 26) * 6.283; crown(cx + Math.cos(a) * 44, cz + Math.sin(a) * 30 - 8, 6 + 3 * hash1(i), i % 3 ? R.wood : R.bloom, 5000 + i); }
   add(pz, () => { const [x, y, u] = project(px, ph, pz); pagoda(s, x, y + u, u * 1.15); });
   for (let i = 0; i < 16; i++) { const a = (i / 16) * 6.283; crown(px + Math.cos(a) * 24, pz + Math.sin(a) * 18, 5 + 2 * hash1(i + 9), i % 2 ? R.bloom : R.wood, 5100 + i); }
   add(1080, () => { const [x, y, u] = project(-150, 0, 1080); torii(s, x, y, u * 2.3, 14); });
   // white sails
-  for (let i = 0; i < 26; i++) { const z = 960 + 1300 * hash1(i + 71), X = (hash1(i + 171) - 0.5) * 1500 - 60; if (lake(X, z)) add(z, () => { const [x, y, u] = project(X, 0, z), k = u * 13; s.poly([[x, y - k * 1.7], [x + k * 0.72, y - 1], [x, y - 1]], R.white, 1); s.poly([[x - 1, y - k * 1.4], [x - k * 0.5, y - 1], [x - 1, y - 1]], R.white, 0.75); box(s, x - k * 0.5, y - 1, x + k * 0.6, y, R.oak, 0.4); }); }
+  for (let i = 0; wide && i < 26; i++) { const z = 960 + 1300 * hash1(i + 71), X = (hash1(i + 171) - 0.5) * 1500 - 60; if (lake(X, z)) add(z, () => { const [x, y, u] = project(X, 0, z), k = u * 13; s.poly([[x, y - k * 1.7], [x + k * 0.72, y - 1], [x, y - 1]], R.white, 1); s.poly([[x - 1, y - k * 1.4], [x - k * 0.5, y - 1], [x - 1, y - 1]], R.white, 0.75); box(s, x - k * 0.5, y - 1, x + k * 0.6, y, R.oak, 0.4); }); }
   // the viaduct: white arches from hill to hill
-  add(TRACK.z, () => {
-    const u = F / TRACK.z, x0 = CX + TRACK.x0 * u, x1 = CX + TRACK.x1 * u;
-    for (let x = x0; x <= x1; x++) {
-      const X = (x - CX) / u, deck = HZ + bend(x) + (50 - TRACK.h) * u, base = HZ + bend(x) + (50 - terrain(X, TRACK.z)) * u;
+  if (far) add(TRACK.z, () => {
+    const u = F / TRACK.z, k = view.z, x0 = (CX + TRACK.x0 * u - view.x) * k, x1 = (CX + TRACK.x1 * u - view.x) * k;
+    for (let sx = Math.max(0, Math.floor(x0)); sx <= Math.min(W, x1); sx++) {
+      const x = view.x + sx / k, X = (x - CX) / u, deck = HZ + bend(x) + (50 - TRACK.h) * u, base = HZ + bend(x) + (50 - terrain(X, TRACK.z)) * u;
       if (base < deck) continue;
       const bay = fract(X / 30) - 0.5, span = Math.abs(bay) * 30, arch = deck + 3.4 * u + (13.4 * u) * (1 - Math.sqrt(Math.max(0, 1 - (span / 12.4) ** 2)));
-      for (let y = deck; y <= base + 1; y++) if (span > 12.4 || y < arch) s.dab(x, y, R.white, y < deck + 1.2 * u ? 1 : 0.86 - 0.3 * smooth(11, 15, span) * (bay > 0 ? 1 : 0) - (y > arch - 1.4 && span < 12.4 ? 0.3 : 0));
-      s.dab(x, deck - 1, R.white, 0.5);
+      for (let y = deck; y <= base + 1; y += 1 / k) if (span > 12.4 || y < arch) s.dab(sx, (y - view.y) * k, R.white, y < deck + 1.2 * u ? 1 : 0.86 - 0.3 * smooth(11, 15, span) * (bay > 0 ? 1 : 0) - (y > arch - 1.4 && span < 12.4 ? 0.3 : 0));
+      s.dab(sx, (deck - 1 - view.y) * k, R.white, 0.5);
     }
   });
   // mist lying in the low ground, layer behind layer
-  for (const [z, dy, t] of [[880, 6, 10], [640, 4, 11], [440, 8, 13]]) add(z, () => { const yy = HZ + (50 * F) / z + dy; for (let x = 0; x < W; x++) for (let j = -t; j <= t; j++) { const f = fbm(x * 0.006 + z, j * 0.05, z, 4); if (smooth(0.46, 0.72, f) * (1 - Math.abs(j) / t) * 0.8 > bayer(x, j + 40)) s.glaze(x, yy + bend(x) + j, O.mist.lo + ((Math.floor(x * 0.05 + f * 30) % 14) + 14) % 14); } });
+  if (wide) for (const [z, dy, t] of [[880, 6, 10], [640, 4, 11], [440, 8, 13]]) add(z, () => { const yy = HZ + (50 * F) / z + dy; for (let x = 0; x < W; x++) for (let j = -t; j <= t; j++) { const f = fbm(x * 0.006 + z, j * 0.05, z, 4); if (smooth(0.46, 0.72, f) * (1 - Math.abs(j) / t) * 0.8 > bayer(x, j + 40)) s.glaze(x, yy + bend(x) + j, O.mist.lo + ((Math.floor(x * 0.05 + f * 30) % 14) + 14) % 14); } });
   // people on the lanes, the smallest things here
-  for (let i = 0; i < 70; i++) { const z = 150 + 330 * hash1(i + 900), X = river(z) + (hash1(i + 950) > 0.5 ? 1 : -1) * (rwide(z) + 3 + 3 * hash1(i + 990)); place(X, z, (x, y, u) => { const h = Math.max(2, 1.9 * u); for (let j = 0; j < h; j++) s.dab(x, y - j, j > h * 0.66 ? R.dark : [R.red, R.white, R.tileBlue][i % 3], 0.6); }); }
+  for (let i = 0; far && i < 70; i++) { const z = 150 + 330 * hash1(i + 900), X = river(z) + (hash1(i + 950) > 0.5 ? 1 : -1) * (rwide(z) + 3 + 3 * hash1(i + 990)); place(X, z, (x, y, u) => { const h = Math.max(2, 1.9 * u); for (let j = 0; j < h; j++) for (let q = 0; q < view.z; q++) s.dab(x + q, y - j, j > h * 0.66 ? R.dark : [R.red, R.white, R.tileBlue][i % 3], 0.6); }); }
   things.sort((a, b) => b[0] - a[0]).forEach(([, f]) => f());
 }
 
@@ -257,7 +261,7 @@ const CURVE = 0.00011;
 export const mirrorRow = (x, y) => Math.round(2 * MEET - y + CURVE * (x - PEAK) ** 2);
 /** Hangs a mirrored copy of the land above. It stays perfectly still. */
 export function hang(land, base, over, region) {
-  for (let y = 0; y < MEET + 20; y++) for (let x = 0; x < W; x++) {
+  for (let y = 0; y < MEET + 60; y++) for (let x = 0; x < W; x++) {
     const from = mirrorRow(x, y), k = y * W + x;
     if (from < 0 || from >= H || !land.map[from * W + x]) continue;
     base[k] = land.base[from * W + x]; region[k] = 2; over[k] = 0;
