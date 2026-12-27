@@ -14,7 +14,7 @@ export const TABLE = { x: 0.9, z: 14.9, r: 8.8, hem: 5.8, floor: 6.7 };
 export const SPOT = {
   laptop: { x: -4.1, z: 15.7, a: -0.2 }, notebook: { x: 0.5, z: 11.4, a: 0.08 }, console: { x: 4.6, z: 11.3, a: -0.28 }, postcard: { x: 3.0, z: 16.3, a: -0.16 }, stand: { x: 3.0, z: 16.3, a: -0.16 },
   mug: { x: -3.7, z: 10.9 }, dish: { x: -3.7, z: 10.9 }, pot: { x: -0.2, z: 18.4 }, plate: { x: 6.9, z: 14.7 }, croissant: { x: 6.9, z: 14.7 }, croissant1: { x: 6.9, z: 14.7 }, croissant2: { x: 6.9, z: 14.7 }, croissant3: { x: 6.9, z: 14.7 }, jar: { x: 5.2, z: 19.9 }, cup2: { x: 7.2, z: 18.2 },
-  chairL: { x: -11.4, z: 14.9, a: 0 }, chairR: { x: 13.2, z: 14.9, a: Math.PI },
+  chairL: { x: -12.4, z: 14.9, a: 0 }, chairR: { x: 14.2, z: 14.9, a: Math.PI },
 };
 /** Each returns [distance, material, local coordinates]. */
 const near = (a, b) => (b[0] < a[0] ? b : a);

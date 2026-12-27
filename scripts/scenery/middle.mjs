@@ -3,12 +3,12 @@ import { Sheet } from "./paint.mjs";
 import { view } from "./land.mjs";
 import { R, settle, pixel as field } from "./world.mjs";
 import { hill, cherry, resting, ALL } from "./valley.mjs";
-import { MIDDLE, lens, glance, paint } from "./seat.mjs";
+import { MIDDLE, lens, glance, nearby, paint } from "./seat.mjs";
 export { basePalette, overPalette } from "./world.mjs";
 
 export const width = 1536, height = 864, regions = {};
 Object.assign(view, MIDDLE);
-const L = lens(MIDDLE), W = width, z = MIDDLE.z, near = (x, y) => { const u = MIDDLE.x + x / z, v = MIDDLE.y + y / z; return u > 1030 && u < 1316 && v > 606 && v < 772; };
+const L = lens(MIDDLE), W = width, z = MIDDLE.z, near = (x, y) => nearby(MIDDLE.x + x / z, MIDDLE.y + y / z);
 export function pixel(x, y) {
   const h = near(x, y) ? glance(x, y, L, ALL, 0.014) : null;
   return h ? [paint(h, x, y), 0, 100] : [...field(x, y).slice(0, 2), 0];

@@ -31,7 +31,7 @@ export type Scene = {
   live: Uint32Array; parts: Map<number, Uint32Array>;
 };
 /** What falls or drifts through a scene, and how far down the picture it may go. */
-export type Air = { rain: number; petals: number; floor: number; /** Shooting stars, many more of them in place of rain. */ meteors?: number };
+export type Air = { rain: number; petals: number; floor: number; /** Shooting stars, many more of them in place of rain. */ meteors?: number; /** Small things that fill the air, and how many. */ motes?: [kind: "bubbles" | "snow" | "sparks", much: number] };
 
 /** A 4 by 4 order for thinning a thing out dot by dot. */
 const FADE = [0.5, 8.5, 2.5, 10.5, 12.5, 4.5, 14.5, 6.5, 3.5, 11.5, 1.5, 9.5, 15.5, 7.5, 13.5, 5.5].map((v) => v / 16);
@@ -294,6 +294,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
 
   const drops = Array.from({ length: 820 }, (_, i) => ({ x: Math.random(), y: Math.random(), near: i % 3 === 0 ? 1 : 0.45 + 0.4 * Math.random() }));
   const meteors = Array.from({ length: 24 }, () => ({ t: -Math.random() * 5, x: Math.random(), y: 0, near: Math.random() }));
+  const motes = Array.from({ length: 240 }, () => ({ x: Math.random(), y: Math.random(), near: Math.random(), turn: Math.random() * 6.283 }));
   const petals = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), turn: Math.random() * 6, near: 0.5 + 0.8 * Math.random() }));
   const rubble = Array.from({ length: 90 }, () => ({ a: Math.random() * 6.283, p: Math.random(), size: 1 + Math.random() * 3.4, far: 150 + Math.random() * 260, hot: Math.random() }));
   function weather(s: Scene, dt: number, wet: number) {
@@ -314,6 +315,21 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       if (m.t < 0) continue;
       const hx = x0 + m.x * w - m.t * run, hy = m.y * floor + m.t * run * 0.52, show = Math.min(1, m.t * 6) * Math.min(1, (1.25 - m.t) * 4);
       for (let j = 0; j < long; j++) { const X = Math.round(hx + j), Y = Math.round(hy - j * 0.52), a = show * (1 - j / long) ** 1.6; for (let i = 0; i <= (j < 5 + 5 * m.near ? 1 : 0); i++) if (X >= x0 && X < x1 && Y + i >= 0 && Y + i < floor) blend((Y + i) * W + X, 255, 226 + 29 * a, 255, a); }
+    }
+    if (air.motes) {
+      const [kind, much] = air.motes, total = Math.round((kind === "snow" ? 90 + 150 * wet : kind === "sparks" ? 54 * (1 - 0.6 * wet) : 60) * much);
+      const dot = (X: number, Y: number, r: number, g: number, b: number, a: number) => { if (X >= x0 && X < x1 && Y >= 0 && Y < floor) blend(Y * W + X, r, g, b, a); };
+      for (let n = 0; n < total; n++) {
+        const m = motes[n];
+        m.turn += dt * (0.8 + 1.6 * m.near);
+        if (kind === "snow") { m.y += dt * (0.035 + 0.07 * m.near) * (1 + 0.8 * wet); m.x += dt * (0.014 * Math.sin(m.turn) - 0.012 - 0.03 * wet); if (m.y > 1.02) { m.y = -0.02; m.x = Math.random() * 1.1; } if (m.x < -0.02) m.x += 1.04; }
+        else if (kind === "bubbles") { m.y -= dt * (0.03 + 0.06 * m.near); m.x += dt * 0.012 * Math.sin(m.turn * 1.7); if (m.y < -0.03) { m.y = 1.02; m.x = Math.random(); } }
+        else { m.x += dt * 0.016 * Math.sin(m.turn * 0.7 + n); m.y += dt * 0.022 * Math.cos(m.turn * 0.53 + n * 2); m.x = (m.x + 1) % 1; m.y = Math.min(1, Math.max(0.1, m.y)); }
+        const X = Math.round(x0 + m.x * w), Y = Math.round(m.y * floor);
+        if (kind === "snow") { const size = m.near > 0.86 ? 3 : m.near > 0.45 ? 2 : 1; for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) if (size < 3 || (i + j) % 4 !== 0 || (i === 0 && j === 0 ? false : i + j !== 4)) dot(X + i, Y + j, 255, 255, 255, (0.5 + 0.5 * m.near) * Math.max(0.72, lum)); }
+        else if (kind === "bubbles") { const size = 1 + Math.round(4.2 * m.near ** 2.4), rim = Math.round(size * 6.3) + 2; for (let i = 0; i < rim; i++) { const a = (i / rim) * 6.283; dot(Math.round(X + Math.cos(a) * size), Math.round(Y + Math.sin(a) * size), 236, 255, 255, 0.62); } if (size > 2) dot(X - 1, Y - 1, 255, 255, 255, 0.95); }
+        else { const glow = Math.max(0, Math.sin(m.turn * 1.1 + n)) ** 1.6; if (glow < 0.04) continue; const reach = 3 + Math.round(3 * m.near); for (let j = -reach; j <= reach; j++) for (let i = -reach; i <= reach; i++) { const q = Math.hypot(i, j) / (reach + 0.5); if (q < 1) dot(X + i, Y + j, 255, 236, 130, glow * 0.4 * (1 - q) ** 1.5); } dot(X, Y, 255, 255, 214, glow); dot(X + 1, Y, 255, 255, 190, glow * 0.9); }
+      }
     }
     const calm = air.petals * (1 - 0.7 * wet);
     if (calm > 0.02) for (let n = 0; n < Math.round(petals.length * calm); n++) {

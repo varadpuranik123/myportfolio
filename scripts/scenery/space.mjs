@@ -1,7 +1,7 @@
 // The sixth scenery: coffee on a small moon while three Earths fall into each other.
 import { noise3 } from "./lib.mjs";
 import { Sheet } from "./paint.mjs";
-import { STAY, MOVE, SPOT, WIDE, glimpse, spot } from "./seat.mjs";
+import { STAY, MOVE, SPOT, WIDE, glimpse, nearby, spot } from "./seat.mjs";
 import { field, storm, ground, rocket, MEET, W, H, R, O } from "./cosmos.mjs";
 import { crew } from "./crew.mjs";
 export { regions } from "./crew.mjs";
@@ -10,7 +10,7 @@ export { basePalette, overPalette } from "./cosmos.mjs";
 export const width = W, height = H;
 const ALL = [...STAY, ...MOVE];
 export function pixel(x, y) {
-  const h = !process.env.BARE && x > 1030 && x < 1316 && y > 606 && y < 772 ? glimpse(x, y, WIDE, ALL) : null;
+  const h = !process.env.BARE && nearby(x, y) ? glimpse(x, y, WIDE, ALL) : null;
   return h ? [h.c, 0, 100] : [...field(x, y), 0];
 }
 export function finish(base, over, region) {

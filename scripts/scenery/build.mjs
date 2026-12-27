@@ -8,7 +8,14 @@ import path from "node:path";
 import { deflateSync } from "node:zlib";
 import { W as WIDE, H as TALL, TIMES, png } from "./lib.mjs";
 
-const load = (name) => import(`./${name}.mjs`);
+/** Worlds made with the kit have one file and three pictures: name, name-table and name-middle. */
+const WORLDS = ["ocean", "sky", "forest", "north"];
+async function load(name) {
+  const [world, part] = name.split("-");
+  if (!WORLDS.includes(world)) return import(`./${name}.mjs`);
+  const kit = await import("./kit.mjs"), made = await import(`./${world}.mjs`);
+  return part === "table" ? kit.seat(made) : part === "middle" ? kit.middle(made) : kit.wide(made);
+}
 
 /** The box around each touchable thing. */
 function outline(map, names, W, H, moving) {

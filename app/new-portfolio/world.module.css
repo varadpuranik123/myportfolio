@@ -81,7 +81,8 @@
 .sound { position: absolute; z-index: 3; right: max(12px, env(safe-area-inset-right)); top: max(10px, env(safe-area-inset-top)); display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; color: var(--ink); }
 .sound svg { box-sizing: content-box; padding: 6px; fill: currentColor; background: var(--white); }
 .hours { position: absolute; z-index: 3; left: max(14px, env(safe-area-inset-left)); bottom: max(14px, env(safe-area-inset-bottom)); display: flex; gap: 4px; }
-.views { left: auto; right: max(14px, env(safe-area-inset-right)); }
+/* up beside the sound, so nothing on the ground is ever covered */
+.views { left: auto; bottom: auto; top: max(10px, env(safe-area-inset-top)); right: calc(max(12px, env(safe-area-inset-right)) + 54px); }
 .hours button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 14px; font-size: 16px; line-height: 1; background: var(--white); color: var(--ink); border: 2px solid var(--ink); cursor: pointer; }
 .hours [aria-pressed="true"] { background: var(--ink); color: var(--white); }
 @media (hover: hover) { .sound:hover, .hours button:not([aria-pressed="true"]):hover { color: var(--mark); } }
@@ -184,7 +185,10 @@
 .sheet p + p { margin-top: 0.6em; }
 .stage[data-tall="true"] .hours { right: 14px; }
 .stage[data-tall="true"] .views { top: max(10px, env(safe-area-inset-top)); bottom: auto; left: 14px; right: auto; }
-.stage[data-tall="true"] .views button { padding: 0 12px; }
+.stage[data-tall="true"] .views button { width: 44px; padding: 0; }
+.stage[data-tall="true"] .views span { display: none; }
+/* with less room, only the world you are in keeps its name */
+@media (max-width: 1240px) { .views button:not([aria-pressed="true"]) { width: 46px; padding: 0; } .views button:not([aria-pressed="true"]) span { display: none; } }
 .stage[data-tall="true"] .hours:not(.views) button { flex: 1; padding: 0 4px; }
 
 @media (prefers-reduced-motion: reduce) { .stage *, .stage *::after { animation: none !important; transition: none !important; } }

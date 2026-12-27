@@ -48,7 +48,7 @@ function whale(s, x, y, k, tail) {
   for (let i = 0; i < 40; i++) { const u = -34 + 84 * hash1(i + 9), v = -9 + 11 * hash1(i + 59) + Math.max(0, u - 20) * 0.12; s.dab(x + u * k, y + v * k, R.white, 1); }
   for (let v = 0; v < 1.6 * k; v++) for (let u = 0; u < 1.6 * k; u++) s.dab(x - 30 * k + u, y - 0.5 * k + v, u < 0.6 * k && v < 0.6 * k ? R.white : R.dark, u < 0.6 * k && v < 0.6 * k ? 1 : 0.04);
 }
-const [cx, seat] = spot([SPOT.chairR.x, 5 - TABLE.floor, SPOT.chairR.z - 0.4], WIDE), CAT = [cx, seat + LIFT], DOG = [1074, 850], ROVER = [896, 838], JELLIES = [[782, 742, 2.3], [838, 694, 1.7], [736, 688, 1.5]];
+const [cx, seat] = spot([SPOT.chairR.x, 5 - TABLE.floor, SPOT.chairR.z - 0.4], WIDE), CAT = [cx, seat + LIFT], DOG = [1074, 850], ROVER = [872, 846], JELLIES = [[782, 742, 2.3], [838, 694, 1.7], [736, 688, 1.5]];
 const REST = { fps: 3 };
 export function crew() {
   const at = (x, y, l, t, r, b) => ({ x: Math.floor(x - l), y: Math.floor(y - t), w: l + r, h: t + b }), lift = (q) => ({ ...q, y: q.y - LIFT });

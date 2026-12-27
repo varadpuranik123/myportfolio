@@ -216,6 +216,8 @@ export function tint(h, blank = false) {
 export const paint = (h, x, y, blank) => { h.grain = bayer(x, y); const [ramp, v] = tint(h, blank); return pick(ramp, v, x, y, 0.75); };
 
 /* ---------- looking at the table ---------- */
+/** The part of the wide picture the table and both chairs can reach, with room to spare so nothing is ever sliced off. */
+export const nearby = (x, y) => x > 990 && x < 1354 && y > 596 && y < 802;
 export const MOVE = ["pot", "postcard", "laptop", "croissant", "notebook", "console", "mug"]; // far to near
 export const STAY = ["dish", "plate", "jar", "cup2", "stand", "chairL", "chairR"];
 const fields = new Map();

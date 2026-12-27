@@ -63,7 +63,7 @@ export default function World() {
   useEffect(() => { Object.assign(live.current, { place, scene, front, hover, sound, size, look, hour, sips, bites }); });
 
   /** Sets the light: the hour that was picked, the real one, or the one light a timeless place has. */
-  const setLight = useCallback((instant = false) => { const { view: v, hour: picked, rain } = live.current, fixed = VIEWS[v].timeless; engine.current?.setTime(fixed ? 1 : (picked ?? skyAt(now())), instant); engine.current?.setRain(!fixed && rain, instant); }, []);
+  const setLight = useCallback((instant = false) => { const { view: v, hour: picked, rain } = live.current, fixed = VIEWS[v].timeless; engine.current?.setTime(fixed ? 1 : (picked ?? skyAt(now())), instant); engine.current?.setRain(!fixed && !VIEWS[v].dry && rain, instant); }, []);
   /** Lays a thing's page exactly on it: on the table (-1), or at any frame of its way up. */
   const lay = useCallback((name: string, frame: number) => {
     const page = surfaces.current[`${rests.current.seat} ${name}`], face = FACE[name], quad = frame < 0 ? rests.current.quads[name] : lifts.current[name]?.quads[frame];
@@ -311,7 +311,7 @@ export default function World() {
     // Browsers only allow sound after a click or key press, so it starts with the first one.
     const wake = (event: Event) => {
       if (ambience.current || !live.current.sound || (event.target as Element).closest?.("[data-sound]")) return;
-      ambience.current = createAmbience(() => ({ sky: live.current.hour ?? skyAt(now()), rain: live.current.rain, silent: VIEWS[live.current.view].timeless }));
+      ambience.current = createAmbience(() => ({ sky: live.current.hour ?? skyAt(now()), rain: live.current.rain, silent: VIEWS[live.current.view].hushed }));
       void ambience.current.on();
       setHeard(true);
     };
@@ -384,7 +384,7 @@ export default function World() {
     const on = !(sound && heard);
     setSound(on); setHeard(true);
     live.current.sound = on;
-    if (on && !ambience.current) ambience.current = createAmbience(() => ({ sky: live.current.hour ?? skyAt(now()), rain: live.current.rain, silent: VIEWS[live.current.view].timeless }));
+    if (on && !ambience.current) ambience.current = createAmbience(() => ({ sky: live.current.hour ?? skyAt(now()), rain: live.current.rain, silent: VIEWS[live.current.view].hushed }));
     if (on) void ambience.current?.on(); else ambience.current?.off();
   };
   const pickHour = (i: number) => {
@@ -448,7 +448,7 @@ export default function World() {
       </div>}
       {!isItem(place) && !(box.tall && place === "table") && (
         <div className={`${styles.hours} ${styles.views}`} role="group" aria-label="Scenery">
-          {(Object.keys(VIEWS) as View[]).map((v) => <button key={v} type="button" disabled={moving} aria-pressed={view === v} onClick={() => void change(v)}><Icon name={VIEWS[v].icon} />{VIEWS[v].name}</button>)}
+          {(Object.keys(VIEWS) as View[]).map((v) => <button key={v} type="button" disabled={moving} aria-pressed={view === v} aria-label={VIEWS[v].name} title={VIEWS[v].name} onPointerEnter={() => void loadCached(VIEWS[v].scenes[base(place)]).catch(() => {})} onClick={() => void change(v)}><Icon name={VIEWS[v].icon} /><span>{VIEWS[v].name}</span></button>)}
         </div>
       )}
       {status === "failed" && <p className={styles.notice} role="alert">This view couldn’t be loaded. Check your connection, then reload the page.</p>}

@@ -266,8 +266,8 @@ export function rocket(s) {
   // round windows with a light on
   for (const [t, r] of [[0.34, 17], [0.47, 11]]) { const wy = top + t * tall; for (let v = -(r + 5) * z; v <= (r + 5) * z; v++) for (let u = -(r + 5) * z; u <= (r + 5) * z; u++) { const q = Math.hypot(u, v) / z; if (q > r + 5) continue; if (q > r) s.dab((cx - 4) * z + u, wy * z + v, R.silver, 0.6 - 0.5 * ((u + v) / z / (r * 2))); else { s.dab((cx - 4) * z + u, wy * z + v, S.city, 0.86 - 0.2 * (v / z / r)); s.glaze((cx - 4) * z + u, wy * z + v, O.bulb.lo + 2); if (u < -r * 0.2 * z && v < -r * 0.2 * z && q < r * 0.75 && q > r * 0.5) s.dab((cx - 4) * z + u, wy * z + v, R.white, 1); } } }
   // a line of bulbs, from the rocket to a pole behind the chair
-  s.branch(1022 * z, 792 * z, 1.7 * z, 1022 * z, 588 * z, 1.2 * z, R.silver, 4);
-  const wire = [[1022, 590], [1128, 602], [1252, 588], [1392, 520]];
+  s.branch(1000 * z, 800 * z, 1.7 * z, 1000 * z, 588 * z, 1.2 * z, R.silver, 4);
+  const wire = [[1000, 590], [1128, 602], [1252, 588], [1392, 520]];
   for (let k = 0; k + 1 < wire.length; k++) for (let i = 0; i <= 44; i++) {
     const t = i / 44, x = mix(wire[k][0], wire[k + 1][0], t), y = mix(wire[k][1], wire[k + 1][1], t) + 22 * Math.sin(t * Math.PI);
     for (let q = 0; q < 3 * z; q += 0.8) s.dab(x * z + q, (y + (q / (3 * z)) * 0.6) * z, R.dark, 0.2);
@@ -278,7 +278,7 @@ export function rocket(s) {
   }
   // a telescope, pointed at all of it
   const L = (a, b, r1, c, d, r2, ramp, dz = 0, sh = 0) => [a, b, r1, c, d, r2, ramp, dz, sh];
-  s.limbs([L(0, -30, 1.3, -11, 0, 1, R.dark), L(0, -30, 1.3, 11, 0, 1, R.dark), L(0, -30, 1.3, 2, 2, 1, R.dark, 1), L(9, -27, 3.4, -20, -45, 5, R.white, 2), L(-20, -45, 5.6, -23, -47, 5.8, R.gold, 3), L(9, -27, 2.6, 14, -24, 2.2, R.dark, 2)], 982 * z, 806 * z, z);
+  s.limbs([L(0, -30, 1.3, -11, 0, 1, R.dark), L(0, -30, 1.3, 11, 0, 1, R.dark), L(0, -30, 1.3, 2, 2, 1, R.dark, 1), L(9, -27, 3.4, -20, -45, 5, R.white, 2), L(-20, -45, 5.6, -23, -47, 5.8, R.gold, 3), L(9, -27, 2.6, 14, -24, 2.2, R.dark, 2)], 962 * z, 814 * z, z);
   [s.dx, s.dy] = put;
 }
 export { R, O };

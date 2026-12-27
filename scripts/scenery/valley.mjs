@@ -4,7 +4,7 @@ import { Sheet, frames } from "./paint.mjs";
 import * as beasts from "./beasts.mjs";
 import { W, H, MEET, PEAK, HZ, view } from "./land.mjs";
 import { R, O, backdrop, regions, pixel as field } from "./world.mjs";
-import { WIDE, MOVE, STAY, SPOT, TABLE, CENTRE, glimpse, spot } from "./seat.mjs";
+import { WIDE, MOVE, STAY, SPOT, TABLE, CENTRE, glimpse, nearby, spot } from "./seat.mjs";
 export { width, height, basePalette, overPalette, regions } from "./world.mjs";
 
 const front = (x) => 930 - 228 * smooth(520, 1120, x) + 8 * Math.sin(x * 0.011) + 5 * noise3(x * 0.03, 5, 5);
@@ -78,7 +78,7 @@ function company() {
   const diver = (name, x, y, k, flip, seed) => frames(name, regions.ducks, at(x, y, Math.ceil(12 * k), Math.ceil(13 * k), Math.ceil(12 * k), 3), 6, (s, i) => beasts.duck(s, R, x, y, k, { flip, tip: [0, 0.4, 0.8, 1, 1, 0][i], wag: [0, 0, 0, 1, -1, 1][i], head: seed ? R.wood : R.soil }), { ...REST, rest: seed ? [0, 0, 0, 0, 5, 0, 0] : [0, 0, 5, 0, 0, 0, 0, 0], enter: [1, 2], loop: [3, 4], leave: [2, 1], act: 8 });
   const [cx, seat] = spot([SPOT.chairR.x, 5 - TABLE.floor, SPOT.chairR.z - 0.4], WIDE), cy = seat + LIFT;
   const list = [
-    grazer("horse-1", 984, 774, 2.05, 1, R.hide, 1), grazer("horse-2", 904, 792, 1.62, -1, R.fur, 2),
+    grazer("horse-1", 962, 774, 2.05, 1, R.hide, 1), grazer("horse-2", 882, 792, 1.62, -1, R.fur, 2),
     diver("duck-1", 838, 836, 2.5, 1, 1), diver("duck-2", 906, 843, 2.8, -1, 0), diver("duck-3", 866, 850, 2.6, 1, 1),
     frames("dog", regions.dog, at(1060, 846, 46, 46, 42, 6), 6, (s, i) => beasts.dog(s, R, 1060, 846, 1.75, { up: [0, 0.5, 1, 1, 1, 0][i], wag: [0, 0, 0, 1, -1, 0][i], ear: i === 5 ? 1 : 0 }), { ...REST, rest: [0, 0, 0, 0, 0, 0, 5, 0], enter: [1, 2], loop: [3, 4], leave: [1], act: 8 }),
     frames("cat", regions.cat, at(cx, cy, 26, 52, 36, 22), 7, (s, i) => beasts.cat(s, R, cx, cy, 1.72, { tail: [0, 1, 0, 1, -1, -1, 0][i], paw: [0, 0, 0.5, 1, 1, 0, 0][i], lick: i === 4 ? 3.2 : 0, blink: i === 6 ? 1 : 0 }), { ...REST, rest: [0, 0, 1, 0, 5, 0, 0, 6, 0, 0], enter: [2], loop: [3, 4], leave: [2], act: 5 }),
@@ -100,14 +100,14 @@ function company() {
 export function resting(s) {
   const z = view.z, put = [s.dx, s.dy], [cx, seat] = spot([SPOT.chairR.x, 5 - TABLE.floor, SPOT.chairR.z - 0.4], WIDE);
   s.dx = -view.x * z; s.dy = -(view.y + LIFT) * z;
-  beasts.horse(s, R, 984 * z, 774 * z, 2.05 * z, { coat: R.hide }); beasts.horse(s, R, 904 * z, 792 * z, 1.62 * z, { flip: -1, coat: R.fur });
+  beasts.horse(s, R, 962 * z, 774 * z, 2.05 * z, { coat: R.hide }); beasts.horse(s, R, 882 * z, 792 * z, 1.62 * z, { flip: -1, coat: R.fur });
   for (const [x, y, k, flip, head] of [[838, 836, 2.5, 1, R.wood], [906, 843, 2.8, -1, R.soil], [866, 850, 2.6, 1, R.wood]]) beasts.duck(s, R, x * z, y * z, k * z, { flip, head });
   beasts.dog(s, R, 1060 * z, 846 * z, 1.75 * z); beasts.cat(s, R, cx * z, (seat + LIFT) * z, 1.72 * z);
   [s.dx, s.dy] = put;
 }
 export const ALL = [...STAY, ...MOVE];
 export function pixel(x, y) {
-  const h = x > 1030 && x < 1316 && y > 606 && y < 772 ? glimpse(x, y, WIDE, ALL) : null;
+  const h = nearby(x, y) ? glimpse(x, y, WIDE, ALL) : null;
   // the land behind is needed too, for the world above
   return h ? [h.c, 0, 100] : field(x, y);
 }

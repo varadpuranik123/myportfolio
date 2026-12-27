@@ -86,7 +86,7 @@ export class Sheet {
       y0 = Math.min(y0, l.ay - l.ar, l.by - l.br); y1 = Math.max(y1, l.ay + l.ar, l.by + l.br);
       return l;
     });
-    for (let y = Math.floor(y0); y <= Math.min(clipY, Math.ceil(y1)); y++) for (let x = Math.floor(x0); x <= Math.ceil(x1); x++) {
+    for (let y = Math.max(-this.dy, Math.floor(y0)); y <= Math.min(clipY, Math.ceil(y1), this.h - this.dy); y++) for (let x = Math.max(-this.dx, Math.floor(x0)); x <= Math.min(this.w - this.dx, Math.ceil(x1)); x++) {
       let best = -1e9, hit = null, nx = 0, ny = 0, nz = 0;
       for (const l of L) {
         const dx = l.bx - l.ax, dy = l.by - l.ay, q = dx * dx + dy * dy, t = q ? clamp(((x - l.ax) * dx + (y - l.ay) * dy) / q) : 0;
@@ -102,12 +102,12 @@ export class Sheet {
   }
   /** Fills a polygon; tone(x, y) returns 0..1 or null to skip. */
   poly(pts, ramp, tone) {
-    const y0 = Math.floor(Math.min(...pts.map((p) => p[1]))), y1 = Math.ceil(Math.max(...pts.map((p) => p[1])));
+    const y0 = Math.max(-this.dy, Math.floor(Math.min(...pts.map((p) => p[1])))), y1 = Math.min(this.h - this.dy, Math.ceil(Math.max(...pts.map((p) => p[1]))));
     for (let y = y0; y <= y1; y++) {
       const xs = [];
       pts.forEach(([ax, ay], i) => { const [bx, by] = pts[(i + 1) % pts.length]; if ((ay <= y) !== (by <= y)) xs.push(ax + ((y - ay) / (by - ay)) * (bx - ax)); });
       xs.sort((a, b) => a - b);
-      for (let i = 0; i + 1 < xs.length; i += 2) for (let x = Math.ceil(xs[i]); x <= xs[i + 1]; x++) {
+      for (let i = 0; i + 1 < xs.length; i += 2) for (let x = Math.max(-this.dx, Math.ceil(xs[i])); x <= Math.min(this.w - this.dx, xs[i + 1]); x++) {
         const v = typeof tone === "function" ? tone(x, y) : tone;
         if (v !== null) this.dab(x, y, ramp, v);
       }
