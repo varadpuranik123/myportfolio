@@ -1,12 +1,12 @@
 import type { Metadata, Viewport } from "next";
-import Worlds from "./Worlds";
+import World from "./World";
 
 export const metadata: Metadata = {
-  title: "New portfolio sceneries | Varad Puranik",
+  title: "Varad Puranik, designer and developer",
   robots: { index: false, follow: false },
 };
-export const viewport: Viewport = { themeColor: "#0b1238", viewportFit: "cover" };
+export const viewport: Viewport = { themeColor: "#0b1a10", viewportFit: "cover" };
 
 export default function NewPortfolio() {
-  return <Worlds />;
+  return <World />;
 }

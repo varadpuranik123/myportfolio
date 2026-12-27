@@ -10,6 +10,13 @@ const SKY_BY_HOUR: [hour: number, sky: number][] = [
   [20.5, 7], [24, 7], // night
 ];
 
+/** Now, or the hour asked for with ?hour= so any time of day can be looked at. */
+export function now() {
+  const date = new Date(), asked = new URLSearchParams(location.search).get("hour"), hour = Number(asked);
+  if (asked && hour >= 0 && hour < 24) date.setHours(Math.floor(hour), (hour % 1) * 60, 0);
+  return date;
+}
+
 export function skyAt(date: Date) {
   const hour = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
   const next = SKY_BY_HOUR.findIndex(([h]) => h > hour);

@@ -45,3 +45,6 @@ next-env.d.ts
 
 # locally installed Claude skills
 /.claude/skills/
+
+# painted backdrops, rebuilt by scripts/scenery
+/scripts/scenery/cache/

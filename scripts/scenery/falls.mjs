@@ -10,8 +10,8 @@ const EYE = [0, 13, 0], SUN = norm([0.62, 0.5, -0.45]);
 /* ---------- colours ---------- */
 const FOG = { dawn: "#f3b7a8", day: "#b4dcf2", dusk: "#e8788c", night: "#2c4488" };
 const SKY = {
-  dawn: ["#ffe9bc", "#fcc0a4", "#d692b4", "#807ab8", "#3f4f98"],
-  day: ["#dcf5fa", "#9fdcf4", "#58b2ec", "#2c80d6", "#1a50a8"],
+  dawn: ["#ffe9bc", "#fcbaa0", "#c480ae", "#6560a8", "#333f88"],
+  day: ["#dcf5fa", "#9adaf4", "#3c98e0", "#1c68c4", "#123e90"],
   dusk: ["#ffd67c", "#ff8f5c", "#e2508a", "#7a3596", "#2a1b60"],
   night: ["#40609f", "#263c82", "#15235c", "#0c1440", "#060a26"],
 };
@@ -85,13 +85,15 @@ const R = {
     return mixRgb(hex(["#1a1428", "#d8402c", "#f0b890", "#f4e4c0"][i]), hex("#0c1440"), night);
   }),
 };
+const CROWS = { cycle: 120, steps: 80, speed: 8 };
 const STAR = { dawn: 0.35, day: 0, dusk: 0.45, night: 1 };
 const O = {
   none: over.ramp(1, () => [0, 0, 0, 0]),
   star: over.ramp(12, (time, _, i) => [...hex(i % 3 ? "#dfeaff" : "#fff0c8"), STAR[time] * [1, 0.9, 0.6, 0.3, 0.15, 0.3, 0.7, 1, 0.8, 0.5, 0.35, 0.8][i]], 2),
   mist: over.ramp(16, (time, _, i) => [...gradient(CLOUD[time], 0.86), 0.12 + 0.5 * (0.5 + 0.5 * Math.cos((i / 16) * Math.PI * 2))], 1.6),
-  bird: over.ramp(40, (time, _, i) => [...hex({ dawn: "#3c2c50", day: "#ffffff", dusk: "#2c1440", night: "#0a1030" }[time]), i === 0 ? 1 : 0], 5),
-  meteor: over.ramp(80, (time, _, i) => [...hex("#e4f4ff"), STAR[time] * (i > 72 ? (i - 72) / 7 : 0)], 16),
+  // Entry 0 shows a crow; the entries past CROWS.steps are the quiet between flocks.
+  crow: over.ramp(CROWS.cycle, (time, _, i) => [...hex({ dawn: "#241a34", day: "#10141e", dusk: "#1c0c2c", night: "#0a1030" }[time]), i === 0 && time !== "night" ? 1 : 0], CROWS.speed),
+  meteor: over.ramp(64, (time, _, i) => [...hex("#e4f4ff"), STAR[time] * (i > 56 ? (i - 56) / 7 : 0)], 14),
 };
 
 /* ---------- islands ---------- */
@@ -283,12 +285,17 @@ function solid(p, t, x, y) {
 /* ---------- hand-placed details ---------- */
 export function finish(b, o) {
   const put = (x, y, c) => { if (x >= 0 && y >= 0 && x < W && y < H) { b[y * W + x] = c; o[y * W + x] = O.none.lo; } };
-  // flocks crossing the gap between the islands
-  for (let f = 0; f < 5; f++) for (let i = 0; i < 40; i++) {
-    const px = Math.round(330 - i * 5 + f * 9), py = Math.round(214 + f * 5 - i * 0.7 + 7 * Math.sin(i * 0.3 + f));
-    const id = O.bird.lo + ((i + f * 3) % 40), up = (i >> 1) & 1;
-    for (const [ax, ay] of [[0, 0], [-1, up ? -1 : 0], [1, up ? -1 : 0]]) { const k = (py + ay) * W + px + ax; if (px > 1) o[k] = id; }
-  }
+  // a flock of crows crossing from right to left, one drawing per step of the cycle
+  const POSES = [["#.......#", ".##...##.", "...###...", "...##...."], [".........", "####.####", "...####..", ".........."], [".........", "...###...", ".##.#.##.", "#.......#"], [".........", "####.####", "...####..", ".........."]];
+  [[0, 0, 0], [-15, 9, 4], [-26, -7, 7], [-41, 13, 11], [-52, 2, 15]].forEach(([dx, dy, late], f) => {
+    for (let i = 0; i < CROWS.steps; i++) {
+      const px = Math.round(700 - dx - i * 8.4), py = Math.round(126 + dy + i * 0.75 + 6 * Math.sin(i * 0.11 + f)), glide = (i + f * 5) % 23 > 15;
+      POSES[glide ? 1 : (i + f) % 4].forEach((row, j) => [...row].forEach((c, k) => {
+        const X = px + k - 4, Y = py + j;
+        if (c === "#" && X >= 0 && X < W) o[Y * W + X] = O.crow.lo + ((i + late) % CROWS.cycle);
+      }));
+    }
+  });
   // a meteor every few seconds, at night
   for (let i = 0; i < 30; i++) for (let s = 0; s < 4; s++) {
     const px = 560 - i * 4 - s, py = 22 + Math.round((i * 4 + s) * 0.36), k = py * W + px;
