@@ -3,9 +3,9 @@ import { clamp, hash1, bayer, pick } from "./lib.mjs";
 import { frames } from "./paint.mjs";
 import * as beasts from "./beasts.mjs";
 import { WIDE, SPOT, TABLE, spot } from "./seat.mjs";
-import { R, O, S, LIFT } from "./cosmos.mjs";
+import { R, O, S, LIFT, SHIP, ship, shipShadow } from "./cosmos.mjs";
 
-export const regions = { table: 1, dog: 3, rover: 4, cat: 5, jellies: 6 };
+export const regions = { table: 1, dog: 3, rover: 4, cat: 5, jellies: 6, rocket: 7 };
 /** A glass bubble: only its edge and its shine are drawn. */
 function helmet(s, x, y, r) {
   for (let v = -r - 1; v <= r + 1; v++) for (let u = -r - 1; u <= r + 1; u++) {
@@ -50,10 +50,16 @@ function whale(s, x, y, k, tail) {
 }
 const [cx, seat] = spot([SPOT.chairR.x, 5 - TABLE.floor, SPOT.chairR.z - 0.4], WIDE), CAT = [cx, seat + LIFT], DOG = [1074, 850], ROVER = [872, 846], JELLIES = [[782, 742, 2.3], [838, 694, 1.7], [736, 688, 1.5]];
 const REST = { fps: 3 };
+/** The rocket and its shadow, apart, so that one can leave the other behind. */
+export const rockets = () => [
+  frames("rocket-shadow", 0, { x: SHIP.x + 4, y: SHIP.foot + 6 - LIFT, w: 108, h: 21 }, 1, (s) => { s.dy -= LIFT; shipShadow(s); }, { fps: 1, rest: [0] }),
+  frames("rocket", 7, { x: SHIP.x - 94, y: SHIP.top - 2 - LIFT, w: 189, h: 446 }, 1, (s) => { s.dy -= LIFT; ship(s); }, { fps: 1, rest: [0] }),
+];
 export function crew() {
   const at = (x, y, l, t, r, b) => ({ x: Math.floor(x - l), y: Math.floor(y - t), w: l + r, h: t + b }), lift = (q) => ({ ...q, y: q.y - LIFT });
   const hop = [0, 0, 14, 24, 28, 24, 14, 0];
   const list = [
+    ...rockets(),
     lift(frames("rover", 4, at(...ROVER, 48, 92, 62, 4), 7, (s, i) => rover(s, ...ROVER, 1.9, { up: [0, 0.5, 1, 1, 1, 0.5, 0][i], wave: [0, 0, 1, -1, 0, 0, 0][i], roll: i, blink: i === 6 ? 1 : 0 }), { ...REST, rest: [0, 0, 0, 0, 6, 0, 0, 0, 0, 0], enter: [1], loop: [2, 4, 3, 4], leave: [5], act: 7 })),
     // on the moon a dog's jump takes its time
     lift(frames("dog", 3, at(...DOG, 50, 88, 48, 6), 10, (s, i) => { const up = i < 8 ? (i ? 1 : 0) : 0, y = DOG[1] - (hop[i] ?? 0); beasts.dog(s, R, DOG[0], y, 1.75, { up, wag: i > 1 && i < 8 ? (i % 2 ? 1 : -1) : i === 9 ? 1 : 0 }); helmet(s, DOG[0] + (-18 - up) * 1.75, y + (-9 - 9 * up) * 1.75, 17.5); }, { ...REST, rest: [0, 0, 0, 0, 9, 0, 0, 0], enter: [1], loop: [1, 2, 3, 4, 4, 5, 6, 7], leave: [1], act: 9 })),
@@ -71,6 +77,7 @@ export function crew() {
 export function resting(s, view) {
   const z = view.z, put = [s.dx, s.dy];
   s.dx = -view.x * z; s.dy = -(view.y + LIFT) * z;
+  shipShadow(s, z); ship(s, z);
   for (const [x, y, k] of JELLIES) jelly(s, x * z, y * z, k * z);
   rover(s, ROVER[0] * z, ROVER[1] * z, 1.9 * z);
   beasts.dog(s, R, DOG[0] * z, DOG[1] * z, 1.75 * z); helmet(s, (DOG[0] - 31.5) * z, (DOG[1] - 15.75) * z, 17.5 * z);

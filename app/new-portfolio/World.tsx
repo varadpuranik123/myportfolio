@@ -22,8 +22,8 @@ type Slot = { place: Place; scene: Scene } | null;
 const NONE: Air = { rain: 0, petals: 0, floor: 0 };
 const base = (p: Place): Spot => (p === "valley" ? "valley" : "table");
 /** Where each hint sits, in picture pixels: just above its object. */
-const above = (place: Place, regions: Record<string, Region>): [string, number, number][] => (place === "valley" ? [["table", 1172, 588]] : place === "table" ? Object.entries(regions).map(([name, r]) => [name, name === "coffee" ? r.x + r.w * 0.44 : r.x + r.w / 2, r.y - 10]) : []);
-const TAKES = (name: string) => ["table", "coffee", "kettle", "croissant", ...ITEMS].includes(name);
+const above = (place: Place, regions: Record<string, Region>): [string, number, number][] => (place === "valley" ? [["table", 1172, 588], ...(regions.rocket ? [["rocket", 1420, 312] as [string, number, number]] : [])] : place === "table" ? Object.entries(regions).map(([name, r]) => [name, name === "coffee" ? r.x + r.w * 0.44 : r.x + r.w / 2, r.y - 10]) : []);
+const TAKES = (name: string) => ["table", "rocket", "coffee", "kettle", "croissant", ...ITEMS].includes(name);
 /** Each page's own size and place once it is right in front of you. */
 const FACE: Record<string, Rect> = { work: { x: 212.4, y: 143.22, w: 695.2, h: 445.56 }, about: { x: 336.36, y: 148.6, w: 863.28, h: 566.8 }, play: { x: 318.32, y: 120.4, w: 495.36, h: 403.2 }, hello: { x: 348.8, y: 143.8, w: 838.4, h: 576.4 } };
 const SUMMIT = 640, TABLE = 1172;
@@ -51,6 +51,7 @@ export default function World() {
   const [moving, setMoving] = useState(false), [sipping, setSipping] = useState(false), [sips, setSips] = useState(3), [bites, setBites] = useState(0);
   const [content, setContent] = useState<Record<string, Rect> | null>(null); // where words and keys go on the thing you are holding
   const [inHand, setInHand] = useState<Item | null>(null);
+  const away = useRef(false);
   const surfaces = useRef<Partial<Record<string, HTMLDivElement | null>>>({}), lifts = useRef<Partial<Record<string, Lift>>>({}), rests = useRef<{ seat: number; scale: number; quads: Record<string, number[]> }>({ seat: 0, scale: 1, quads: {} });
   const [hover, setHover] = useState<string | null>(null);
   const [laid, setLaid] = useState(0); // how many things on the table have been pointed out
@@ -59,6 +60,7 @@ export default function World() {
   const [hour, setHour] = useState<number | null>(null);
   const [view, setView] = useState<View | null>(null); // which scenery, once the address has been read
   const [showing, setShowing] = useState<"no" | "soon" | "on">("no"), [playable, setPlayable] = useState(true), show = useRef<Promise<Show | null> | null>(null);
+  const [flying, setFlying] = useState(false); // the rocket is out
   const [sound, setSound] = useState(true), [heard, setHeard] = useState(false);
 
   const slot = slots[front], place = slot?.place ?? "valley", scene = slot?.scene ?? null, ready = status === "ready";
@@ -300,7 +302,29 @@ export default function World() {
     }
   }, [light, rehearse]);
   const stopShow = useCallback(() => { const { front: f } = live.current; engine.current?.layers[f].halt(performance.now()); engine.current?.refresh(); }, []);
-  const take = useCallback((name: string) => { if (name === "coffee" || name === "kettle" || name === "croissant") void serve(name); else if (TAKES(name)) go(name as Place); }, [go, serve]);
+  /** Sends the rocket round the Earths and back to where it stood. */
+  const launch = useCallback(async () => {
+    const e = engine.current, { scene: s, front: f, look: at } = live.current, layer = e?.layers[f];
+    if (!e || !layer || !s?.regions.rocket || away.current) return;
+    away.current = true;
+    const timers: ReturnType<typeof setTimeout>[] = [], later = (ms: number, act: () => void) => timers.push(setTimeout(act, ms)), here = () => live.current.scene === s && live.current.place === "valley", phone = window.innerWidth / window.innerHeight < 1.1;
+    const stir = (names: string[], ms: number) => { for (const n of names) if (s.regions[n]) layer.stir(s.regions[n].id, false, performance.now(), ms); };
+    light(null);
+    setFlying(true);
+    if (phone) { setGliding(true); setLook(ART.w); later(4200, () => setGliding(false)); }
+    // everyone looks up, and the rover has an opinion
+    stir(["rover", "dog", "cat"], 4200); ambience.current?.rover(true, "ask");
+    later(1700, () => { if (here()) ambience.current?.rover(true, "hello"); });
+    later(10_600, () => { if (here()) { stir(["rover", "dog", "cat"], 3600); ambience.current?.rover(true, "think"); } });
+    const back = layer.launch(performance.now());
+    e.refresh();
+    await back;
+    timers.forEach(clearTimeout);
+    away.current = false;
+    setFlying(false);
+    if (here()) { ambience.current?.rover(true, "glad"); if (phone) { setGliding(true); setLook(at); setTimeout(() => setGliding(false), 4200); } } else setGliding(false);
+  }, [light]);
+  const take = useCallback((name: string) => { if (name === "rocket") void launch(); else if (name === "coffee" || name === "kettle" || name === "croissant") void serve(name); else if (TAKES(name)) go(name as Place); }, [go, serve, launch]);
 
   /* start: picture, clock, weather, address, sound */
   useEffect(() => {
@@ -403,7 +427,7 @@ export default function World() {
   useEffect(() => { if (!staged) return; const t = setTimeout(() => void rehearse(staged).then((s) => { if (!s) setPlayable(false); }), 700); return () => clearTimeout(t); }, [staged, rehearse]);
 
   /* the rover talks when it moves: when you point at it, and now and then by itself */
-  const roving = ready && place === "valley" && !moving && showing === "no" && !!scene?.regions.rover, met = hover === "rover";
+  const roving = ready && place === "valley" && !moving && !flying && showing === "no" && !!scene?.regions.rover, met = hover === "rover";
   useEffect(() => {
     if (!roving) return;
     const say = (list: Said[]) => list[Math.floor(Math.random() * list.length)];
@@ -481,11 +505,11 @@ export default function World() {
                 <canvas ref={(c) => { if (c) panes.current[i].picture = c; }} aria-hidden />
                 <div ref={(d) => { if (d) panes.current[i].veil = d; }} className={styles.veil} />
                 <canvas ref={(c) => { if (c) panes.current[i].hands = c; }} className={styles.hands} aria-hidden />
-                {s && used && ready && !moving && !sipping && showing === "no" && above(s.place, s.scene.regions).map(([name, x, y]) => (
+                {s && used && ready && !moving && !sipping && showing === "no" && above(s.place, s.scene.regions).filter(([name]) => name !== "rocket" || !flying).map(([name, x, y]) => (
                   <span key={name} className={styles.hint} data-shown={shown(name)} data-lit={name === hover} style={{ left: `${(x / ART.w) * 100}%`, top: `${(y / ART.h) * 100}%` }} aria-hidden><Icon name={ICON[name]} size={place === "valley" ? 3 : 2} />{hint(name, sips, bites)}</span>
                 ))}
                 {/* the same objects for keyboards and screen readers */}
-                {s && used && !isItem(s.place) && Object.entries(s.scene.regions).filter(([name]) => TAKES(name)).map(([name, r]) => <Reach key={name} name={name} label={hint(name, sips, bites)} area={r} disabled={moving || sipping} onLight={light} onTake={take} />)}
+                {s && used && !isItem(s.place) && Object.entries(s.scene.regions).filter(([name]) => TAKES(name)).map(([name, r]) => <Reach key={name} name={name} label={hint(name, sips, bites)} area={r} disabled={moving || sipping || (name === "rocket" && flying)} onLight={light} onTake={take} />)}
                 {/* the real pages, screens and cards, lying on their things from the start */}
                 {seated.includes(i) && ITEMS.map((name) => {
                   const f = FACE[name], held = inHand === name, live = held && s?.place === name && !moving;

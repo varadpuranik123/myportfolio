@@ -1,7 +1,7 @@
 // Halfway to the table on the moon, for the walk.
 import { Sheet } from "./paint.mjs";
 import { view } from "./land.mjs";
-import { field, storm, ground, rocket, W, H, R } from "./cosmos.mjs";
+import { field, storm, ground, rig, W, H, R } from "./cosmos.mjs";
 import { resting } from "./crew.mjs";
 import { MIDDLE, STAY, MOVE, lens, glance, nearby, paint } from "./seat.mjs";
 export { basePalette, overPalette } from "./cosmos.mjs";
@@ -14,7 +14,7 @@ export function finish(base, over, region) {
   const table = [];
   for (let k = 0; k < W * H; k++) if (region[k]) table.push([k, base[k]]);
   const s = new Sheet(W, H, base, over, region);
-  storm(s); ground(s); rocket(s);
+  storm(s); ground(s); rig(s);
   for (const [k, c] of table) { base[k] = c; over[k] = 0; }
   resting(s, view);
   region.fill(0);

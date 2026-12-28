@@ -5,6 +5,7 @@
  * the train and the coffee cup to life.
  */
 import type { Collision, Stage } from "./collision";
+import { TRIP, drawDust, drawFar, drawFire, tripAt } from "./rocket";
 
 type PaletteData = { colors: string; cycles: [lo: number, count: number, speed: number][] };
 export type Rect = { x: number; y: number; w: number; h: number };
@@ -135,7 +136,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
   const warmth = new Float32Array(16), warmthGoal = new Float32Array(16), acting = new Map<string, Acting>();
   const mixed = new Float32Array(1024), sunny = new Float32Array(1024), over = new Float32Array(1024), colors = new Uint32Array(256), hazy = new Uint32Array(256), tint = new Uint32Array(256), keep = new Uint16Array(256);
   const bright = Array.from({ length: 16 }, () => new Uint32Array(256));
-  let held: Held | null = null, sipping: Drinking | null = null, pouring: Pouring | null = null, eating: Eating | null = null, showing: Showing | null = null, solid: Uint32Array | null = null, steam = 1;
+  let held: Held | null = null, sipping: Drinking | null = null, pouring: Pouring | null = null, eating: Eating | null = null, showing: Showing | null = null, solid: Uint32Array | null = null, flight: { begun: number; done: () => void } | null = null, steam = 1;
   /* what the clear sheet shows: which frames, and a note of it so it is only redrawn when that changes */
   let inHand: [r: { sprites: Shot[]; data: Uint8Array }, i: number, cut?: number][] = [], shownNote = "", papered = "", beat = 0;
 
@@ -235,6 +236,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       }
       // things in your hands are not on the table, and their shadows go with them
       const [what, shade] = q.name.split("-shadow"), lifted = shade !== undefined;
+      if (flight && what === "rocket") continue; // on its way, and drawn after the rest
       if (what === "coffee" && sipping && !lifted) continue;
       let away = 0, push = [0, 0];
       if (held?.name === what) { const i = reach(held, now); away = Math.min(1, (i + 1) / 9); if (!lifted) { if (i >= 0 && i < UNDER) shot(s, held.reel, i); if (i >= 0) continue; } }
@@ -255,6 +257,23 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       blit(s, s.cells, at, q, x, y, 1, lit(q.id), clip, false, q.hug, away, s.stage && q.drift ? s.stage.sky : -1); // loose rocks stay behind the moon and the rocket
       if (q.mirrored) blit(s, s.cells, at, q, x, y, 1, hazy, clip, true, q.hug);
     }
+  }
+  /** The rocket away from its place: fire under it, dust around it, or a speck going round the Earths. */
+  function flying(s: Scene, now: number) {
+    if (!flight || !s.cells) return;
+    const t = since(flight.begun, now), ship = s.sprites.find((q) => q.name === "rocket")!, shadow = s.sprites.find((q) => q.name === "rocket-shadow"), cells = s.cells;
+    if (t >= TRIP) { const { done } = flight; flight = null; for (const q of [shadow, ship]) if (q) blit(s, cells, q.at, q, q.x, q.y, 1, lit(q.id)); done(); return; }
+    const trip = tripAt(t), [x0, x1] = columns, dot = (x: number, y: number, r: number, g: number, b: number, a: number) => { if (x >= x0 && x < x1 && y >= 0 && y < s.height) { const i = (y | 0) * s.width + (x | 0); if (a >= 1) output[i] = pack(r | 0, g | 0, b | 0); else blend(i, r, g, b, a); } };
+    if (trip.tour !== null) {
+      drawDust(dot, t);
+      drawFar(dot, trip.tour, (x, y) => { const c = x < 0 || y < 0 || x >= ship.w || y >= ship.h ? 255 : cells[ship.at + (y | 0) * ship.w + (x | 0)]; if (c === 255) return null; const v = colors[c]; return [v & 255, (v >> 8) & 255, (v >> 16) & 255]; }, ship.w, ship.h);
+      return;
+    }
+    const beat = Math.floor(now / 50), wobble = still ? 0 : Math.round(trip.shiver * (beat % 2 ? 1 : -1));
+    if (shadow && trip.high < 130) blit(s, cells, shadow.at, shadow, shadow.x, shadow.y, 1, colors, columns, false, false, trip.high / 130);
+    drawFire(dot, trip, now);
+    blit(s, cells, ship.at, ship, ship.x + wobble, Math.round(ship.y - trip.high), 1, lit(ship.id));
+    drawDust(dot, t);
   }
   /** Whatever is off the table is drawn last, in front of everything. */
   function hands(now: number) {
@@ -374,9 +393,10 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
   return {
     canvas,
     get scene() { return scene; },
-    get busy() { return !!sipping || !!pouring || !!eating || !!held || !!showing; },
+    get busy() { return !!sipping || !!pouring || !!eating || !!held || !!showing || !!flight; },
     set(s: Scene, inAir: Air) {
       if (showing) endShow();
+      if (flight) { flight.done(); flight = null; }
       scene = s; air = inAir; columns = [0, s.width]; whole = true;
       warmth.fill(0); warmthGoal.fill(0); acting.clear(); held = null; sipping = null; pouring = null; eating = null; steam = 1; inHand = []; curtain.style.opacity = "0"; curtain.style.background = s.dark ? "#000" : "";
       if (small.width !== s.width || small.height !== s.height) { small.width = s.width; small.height = s.height; image = art.createImageData(s.width, s.height); output = new Uint32Array(image.data.buffer); clean = new Uint32Array(output.length); }
@@ -433,6 +453,8 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
         eating = { reel, steps, bite, to: b + 1, start: now, done };
       });
     },
+    /** Sends the rocket off; done once it stands in its place again. */
+    launch(now: number) { return new Promise<void>((done) => { if (flight || !scene?.regions.rocket) done(); else flight = { begun: now, done }; }); },
     /** Sets the sky going; done once the wallpaper is back. */
     perform(show: Show, now: number) { return new Promise<void>((done) => {
       const { map, stage } = scene!, stands: number[] = [];
@@ -462,6 +484,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       else { for (const i of s.live) settle(s, i); for (const r of moved) for (const i of s.parts.get(r) ?? []) settle(s, i); }
       output.set(clean);
       company(s, now, clock);
+      flying(s, now);
       if (!still) weather(s, dt, wet);
       hands(now); lay(s, mark);
       // the veil and the paper cards are the same white as everything else in the scene

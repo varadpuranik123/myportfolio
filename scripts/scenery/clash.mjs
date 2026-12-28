@@ -151,7 +151,7 @@ export function behind(b) {
 }
 belt.cheap = (wx, wy) => { const rx = (wx - HIT[0]) * BACK, ry = (wy - HIT[1]) * BACK, s = rx * ALONG[0] + ry * ALONG[1]; return Math.abs(rx * UP[0] + ry * UP[1]) + 0.00035 * s * s; };
 export const ground = (b) => moon.ground(b.s);
-export const landmark = (b) => moon.rocket(b.s);
+export const landmark = (b) => moon.rig(b.s);
 
 /* ---------- company ---------- */
 const glass = (b, x, y) => helmet(b, x, y, 17.5), ROVER = [872, 846];
@@ -160,4 +160,7 @@ export const crew = [
   { name: "rover", id: 4, x: ROVER[0], y: ROVER[1], box: [48, 92, 62, 4], n: 7, play: { rest: [0, 0, 0, 0, 6, 0, 0, 0, 0, 0], enter: [1], loop: [2, 4, 3, 4], leave: [5], act: 7 }, draw: (b, i) => b.at(...ROVER, 1.9, (s, X, Y, K) => rover(s, X, Y, K, { up: [0, 0.5, 1, 1, 1, 0.5, 0][i], wave: [0, 0, 1, -1, 0, 0, 0][i], roll: i, blink: i === 6 ? 1 : 0 })) },
   dog(glass, [0, 14, 24, 28, 24, 14]), cat((b, x, y) => helmet(b, x, y, 18.5)),
   afloat(1, 1046, 196, 19, 8101, 34), afloat(2, 268, 330, 15, 8177, 41), afloat(3, 300, 640, 24, 8230, 47), afloat(4, 1262, 330, 22, 8344, 29), afloat(5, 868, 470, 15, 8405, 38), afloat(6, 118, 420, 16, 8466, 31), afloat(7, 812, 212, 13, 8590, 26), afloat(8, 1160, 470, 16, 8644, 43),
+  // the rocket comes last, so that no loose rock is ever drawn over it
+  { name: "rocket-shadow", x: moon.SHIP.x, y: moon.SHIP.foot + 16, box: [-4, 10, 112, 11], n: 1, play: { fps: 1, rest: [0] }, draw: (b) => b.at(0, 0, 1, (s, X, Y, K) => { s.dx += X; s.dy += Y; moon.shipShadow(s, K); s.dx -= X; s.dy -= Y; }) },
+  { name: "rocket", id: 7, x: moon.SHIP.x, y: moon.SHIP.foot, box: [94, moon.SHIP.foot - moon.SHIP.top + 2, 95, 26], n: 1, play: { fps: 1, rest: [0] }, draw: (b) => b.at(0, 0, 1, (s, X, Y, K) => { s.dx += X; s.dy += Y; moon.ship(s, K); s.dx -= X; s.dy -= Y; }) },
 ];

@@ -244,14 +244,13 @@ export function ground(s) {
   [s.dx, s.dy] = put;
 }
 
-/** A white rocket with red fins, standing on the moon where the tree would be. */
-export function rocket(s) {
-  const z = view.z, put = [s.dx, s.dy];
-  s.dx = -view.x * z; s.dy = -(view.y + LIFT) * z;
-  const cx = 1436, foot = 790, top = 372, tall = foot - top, half = (t) => 47 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.5 * Math.min(1, t / 0.62) )), 0.82) * (t > 0.62 ? 1 - 0.34 * ((t - 0.62) / 0.38) ** 1.6 : 1);
-  // far fin, legs, near fins
+/** Where the rocket stands: its middle, its foot and its tip. */
+export const SHIP = { x: 1436, foot: 790, top: 372 };
+/** A white rocket with red fins, standing on the moon where the tree would be. It can fly, so it is painted on its own. */
+export function ship(s, z = 1) {
+  const { x: cx, foot, top } = SHIP, tall = foot - top, half = (t) => 47 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.5 * Math.min(1, t / 0.62) )), 0.82) * (t > 0.62 ? 1 - 0.34 * ((t - 0.62) / 0.38) ** 1.6 : 1);
+  // far fin, near fin
   const fin = (k, shade) => s.poly([[cx + k * 30, foot - 128], [cx + k * 82, foot - 34], [cx + k * 92, foot + 22], [cx + k * 70, foot + 22], [cx + k * 58, foot - 14], [cx + k * 30, foot - 32]].map(([a, b]) => [a * z, b * z]), R.toy, (px, py) => shade - 0.24 * ((px / z - cx - k * 30) / 62) * k + 0.1 * ((foot - py / z) / 150));
-  for (let i = 0; i < 100 * z; i++) for (let j = -9 * z; j <= 9 * z; j++) { const q = Math.hypot(i / (100 * z) - 0, j / (9 * z)); if (q < 1 && (1 - q) * 1.6 > bayer(i | 0, j | 0)) s.dab((cx + 8) * z + i, (foot + 16) * z + j, S.moon, 0.24); }
   fin(1, 0.36); fin(-1, 0.7);
   for (let Y = top * z; Y <= (foot - 6) * z; Y++) {
     const t = (Y / z - top) / tall, hw = half(t);
@@ -265,9 +264,21 @@ export function rocket(s) {
   s.poly([[cx - 8, foot - 122], [cx + 8, foot - 122], [cx + 11, foot + 24], [cx - 11, foot + 24]].map(([a, b]) => [a * z, b * z]), R.toy, (px) => 0.74 - 0.5 * Math.abs((px / z - cx) / 10));
   // round windows with a light on
   for (const [t, r] of [[0.34, 17], [0.47, 11]]) { const wy = top + t * tall; for (let v = -(r + 5) * z; v <= (r + 5) * z; v++) for (let u = -(r + 5) * z; u <= (r + 5) * z; u++) { const q = Math.hypot(u, v) / z; if (q > r + 5) continue; if (q > r) s.dab((cx - 4) * z + u, wy * z + v, R.silver, 0.6 - 0.5 * ((u + v) / z / (r * 2))); else { s.dab((cx - 4) * z + u, wy * z + v, S.city, 0.86 - 0.2 * (v / z / r)); s.glaze((cx - 4) * z + u, wy * z + v, O.bulb.lo + 2); if (u < -r * 0.2 * z && v < -r * 0.2 * z && q < r * 0.75 && q > r * 0.5) s.dab((cx - 4) * z + u, wy * z + v, R.white, 1); } } }
-  // a line of bulbs, from the rocket to a pole behind the chair
+}
+/** Its shadow stays on the ground. */
+export function shipShadow(s, z = 1) {
+  const { x: cx, foot } = SHIP;
+  for (let i = 0; i < 100 * z; i++) for (let j = -9 * z; j <= 9 * z; j++) { const q = Math.hypot(i / (100 * z) - 0, j / (9 * z)); if (q < 1 && (1 - q) * 1.6 > bayer(i | 0, j | 0)) s.dab((cx + 8) * z + i, (foot + 16) * z + j, S.moon, 0.24); }
+}
+/** What stands around it: scorched ground, a line of bulbs between two poles, and a telescope. */
+export function rig(s) {
+  const z = view.z, put = [s.dx, s.dy], { x: cx, foot } = SHIP;
+  s.dx = -view.x * z; s.dy = -(view.y + LIFT) * z;
+  for (let j = -26 * z; j <= 26 * z; j++) for (let i = -118 * z; i <= 118 * z; i++) { const X = Math.round(cx * z + i), Y = Math.round((foot + 14) * z + j), q = Math.hypot(i / (118 * z), j / (26 * z)) + 0.34 * (noise3((X / z) * 0.12, (Y / z) * 0.3, 8) - 0.5); if (q < 1 && (1 - q) * 1.15 > bayer(X, Y) && Y / z > front(X / z) + 2) s.dab(X, Y, S.moon, 0.2 + 0.3 * q + 0.08 * hash3(X, Y, 4)); }
+  // a line of bulbs, from one pole to the other
+  s.branch(1352 * z, 786 * z, 1.7 * z, 1352 * z, 548 * z, 1.2 * z, R.silver, 7);
   s.branch(1000 * z, 800 * z, 1.7 * z, 1000 * z, 588 * z, 1.2 * z, R.silver, 4);
-  const wire = [[1000, 590], [1128, 602], [1252, 588], [1392, 520]];
+  const wire = [[1000, 590], [1128, 602], [1246, 596], [1352, 550]];
   for (let k = 0; k + 1 < wire.length; k++) for (let i = 0; i <= 44; i++) {
     const t = i / 44, x = mix(wire[k][0], wire[k + 1][0], t), y = mix(wire[k][1], wire[k + 1][1], t) + 22 * Math.sin(t * Math.PI);
     for (let q = 0; q < 3 * z; q += 0.8) s.dab(x * z + q, (y + (q / (3 * z)) * 0.6) * z, R.dark, 0.2);

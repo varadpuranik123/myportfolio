@@ -14,8 +14,9 @@ export const HINTS: Record<string, string> = {
   coffee: "Take a sip",
   kettle: "Pour a refill",
   croissant: "Dip the croissant",
+  rocket: "Launch it",
 };
-export const ICON: Record<string, IconName> = { table: "cup", work: "laptop", about: "person", play: "game", hello: "mail", coffee: "cup", kettle: "kettle", croissant: "bread" };
+export const ICON: Record<string, IconName> = { table: "cup", work: "laptop", about: "person", play: "game", hello: "mail", coffee: "cup", kettle: "kettle", croissant: "bread", rocket: "rocket" };
 /** What the food and drink say depends on how much is left. */
 export function hint(name: string, sips: number, bites: number) {
   if (name === "coffee") return ["All gone. Try the kettle", "Finish it", "Take another sip", "Take a sip"][sips];
