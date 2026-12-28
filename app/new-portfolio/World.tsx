@@ -8,6 +8,7 @@ import { Beside, Surface } from "./CloseUp";
 import { createEngine, loadCached, loadReel, type Air, type Eat, type Engine, type Lift, type Panes, type Pour, type Rect, type Region, type Scene, type Show, type Sip } from "./engine";
 import { ART, FAR, NEAR, fit, zoom } from "./fit";
 import { Icon } from "./Icon";
+import { Loader } from "./Loader";
 import { PROJECTS } from "./projects";
 import { onto } from "./quad";
 import { Speaker } from "./Speaker";
@@ -523,7 +524,7 @@ export default function World() {
       {view && !isItem(place) && !(box.tall && place === "table") && versions(view).length > 1 && (
         <div className={`${styles.hours} ${styles.versions}`} role="group" aria-label={`Versions of ${VIEWS[VIEWS[view].of ?? view].name}`}>
           {versions(view).map((v, i) => <button key={v} type="button" disabled={moving} aria-pressed={view === v} onPointerEnter={() => void loadCached(VIEWS[v].scenes[base(place)]).catch(() => {})} onClick={() => void change(v)}><Icon name={VIEWS[v].icon} />Version {i + 1}</button>)}
-          {scene?.stage && playable && place === "valley" && <button type="button" className={styles.animate} disabled={moving || showing === "soon"} onClick={() => { if (showing === "on") stopShow(); else void animate(); }}><Icon name={showing === "on" ? "stop" : "play"} />{showing === "on" ? "Stop" : showing === "soon" ? "Getting ready" : "Animate"}</button>}
+          {scene?.stage && playable && place === "valley" && <button type="button" className={styles.animate} disabled={moving || showing === "soon"} aria-busy={showing === "soon"} onClick={() => { if (showing === "on") stopShow(); else void animate(); }}>{showing === "soon" ? <Loader /> : <Icon name={showing === "on" ? "stop" : "play"} />}{showing === "on" ? "Stop" : showing === "soon" ? "Getting ready" : "Animate"}</button>}
         </div>
       )}
       {status === "failed" && <p className={styles.notice} role="alert">This view couldn’t be loaded. Check your connection, then reload the page.</p>}
