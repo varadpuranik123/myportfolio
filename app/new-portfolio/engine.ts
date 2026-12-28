@@ -455,7 +455,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
     },
     /** Sends the rocket off; done once it stands in its place again. */
     launch(now: number) { return new Promise<void>((done) => { if (flight || !scene?.regions.rocket) done(); else flight = { begun: now, done }; }); },
-    /** Sets the sky going, round after round; done once it has been told to stop and the wallpaper is back. */
+    /** Sets the sky going; done once the wallpaper is back. */
     perform(show: Show, now: number) { return new Promise<void>((done) => {
       const { map, stage } = scene!, stands: number[] = [];
       for (let i = 0; i < map!.length; i++) if (map![i] !== stage!.sky) stands.push(i);

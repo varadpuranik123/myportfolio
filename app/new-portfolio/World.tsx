@@ -272,7 +272,7 @@ export default function World() {
   }, [light]);
   /** Gets the moving sky ready behind the scenes; it takes a few seconds the first time. */
   const rehearse = useCallback((s: Scene) => (show.current ??= import("./collision").then(async (story) => { const sky = s.stage && (await story.createCollision(s.stage)); return sky ? { sky, story } : null; }).catch(() => null)), []);
-  /** Lets the two worlds fall into each other, and new ones take their place, over and over until it is stopped. */
+  /** Lets the two worlds fall into each other, and new ones take their place. */
   const animate = useCallback(async () => {
     const e = engine.current, { scene: s, front: f, look: at } = live.current;
     if (!e || !s?.stage || live.current.busy) return;
@@ -288,12 +288,8 @@ export default function World() {
       const phone = window.innerWidth / window.innerHeight < 1.1;
       if (phone) { setGliding(true); setLook(ready.story.MIDDLE_OF_IT); later(4200, () => setGliding(false)); }
       // nothing out here makes a sound, but the rover cannot keep quiet about it
-      const watch = () => {
-        if (rover) { stir([rover], bang); ambience.current?.rover(true, "ask"); later(bang - 3200, () => ambience.current?.rover(true, "think")); later(bang + 3600, () => ambience.current?.rover(false, "sigh")); }
-        later(bang - 1600, () => stir(all, 6500));
-        later(ready.story.EVERY * 1000, watch);
-      };
-      watch();
+      if (rover) { stir([rover], bang); ambience.current?.rover(true, "ask"); later(bang - 3200, () => ambience.current?.rover(true, "think")); later(bang + 3600, () => ambience.current?.rover(false, "sigh")); }
+      later(bang - 1600, () => stir(all, 6500));
       const over = layer.perform(ready, performance.now());
       e.refresh();
       await over;

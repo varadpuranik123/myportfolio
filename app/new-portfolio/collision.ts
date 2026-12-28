@@ -5,14 +5,14 @@
  * and then the wreck is hollowed out from the inside. What is still whole never moves: only what
  * has come loose winds its way down, into a churning knot in the middle that feeds on it and
  * grows. When there is nothing left that goes too, two new worlds come in from above and below,
- * and where they touch the wallpaper begins again.
+ * and where they touch it is the wallpaper again.
  */
 export type Stage = { /** The number that marks sky in the scene's map. */ sky: number; ramps: Record<string, [lo: number, n: number]>; /** Land or sea, 360 by 180, as base64. */ map: string };
 
 const W = 1536, H = 864, BACK = 2.05, TILT = (-17 * Math.PI) / 180, HIT = [566, 396] as const, UP = [Math.sin(TILT), -Math.cos(TILT)], ALONG = [Math.cos(TILT), Math.sin(TILT)];
 /* when they are done grinding; when the wreck starts to crumble, and how long until the last of it has come loose;
-   when nothing is left; how long two new worlds take to arrive; and how long the wallpaper is left alone before it all happens again */
-const GRIND = 11, LOOSE = 9.8, CRUMBLE = 8, END = 21.6, ARRIVE = 7.6, ROUND = END + ARRIVE, REST = 3;
+   when nothing is left; and how long two new worlds take to arrive */
+const GRIND = 11, LOOSE = 9.8, CRUMBLE = 8, END = 21.6, ARRIVE = 7.6, ROUND = END + ARRIVE;
 /** How far out of the picture the new worlds start, and how far apart they are, in dots, when they first touch. */
 const AWAY = 660, TOUCH = 84;
 /** How far the crumbling has got, in the measure of worn() below: under NEAR nothing, over NEAR + SPAN everything. */
@@ -261,10 +261,12 @@ const PIECE_V = `${COMMON}${MOVE}
 layout(location = 0) in vec4 one; layout(location = 1) in vec2 two;
 flat out vec4 it; flat out vec4 own; flat out vec2 lie;
 void main() {
-  bool loose = two.y > .5; float heat; vec2 p = moved(one.xy, one.w, two.x, loose, heat); if (loose && born < 1.) p += normalize(one.xy - HIT) * 620. * pow(1. - born, 1.6); float far = distance(p, HIT);
+  bool loose = two.y > .5; float heat; vec2 p = moved(one.xy, one.w, two.x, loose, heat); bool thrown = loose && born < 1.;
+  // new ones are thrown out of the place where the two worlds touch, still glowing
+  if (thrown) { p = HIT + (one.xy - HIT) * pow(born, .85 + .5 * hash1(int(one.w) + 91)); heat = 0.; } float far = distance(p, HIT);
   // gone once it is all the way in
-  float r = one.z * (loose ? 1. : 1. + .55 * fly) * (heat > 0. ? sm(3., 60., far) : 1.) * (loose ? 1. : sm(.02, .75, born));
-  it = vec4(p, r, one.w); own = vec4(one.xy, one.z, min(1., two.x + (loose ? 0. : .4 * fly) + heat));
+  float r = one.z * (loose ? 1. : 1. + .55 * fly) * (heat > 0. ? sm(3., 60., far) : 1.) * (thrown ? sm(12., 90., far) : loose ? 1. : sm(.02, .75, born));
+  it = vec4(p, r, one.w); own = vec4(one.xy, one.z, min(1., two.x + (loose ? 0. : .4 * fly) + heat + (thrown ? .8 * (1. - born) : 0.)));
   lie = vec2(hash1(int(one.w) + 77) * 6.283 + (loose ? 0. : (hash1(int(one.w) + 79) - .5) * (.5 * fly + 7. * heat)), .55 + .4 * hash1(int(one.w) + 5));
   vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1., s = p + .5 + c * (r + 1.);
   gl_Position = r < .3 ? vec4(2., 2., 2., 1.) : vec4(s.x / ${W / 2}. - 1., 1. - s.y / ${H / 2}., 0., 1.);
@@ -444,11 +446,12 @@ export async function createCollision(stage: Stage): Promise<Collision | null> {
 }
 
 /**
- * Round and round, with a rest whenever the wallpaper is back, until someone stops it. begun and
- * turned (when it was told to stop) are moments in milliseconds; null once it is over.
+ * Once through, until the new worlds have touched and the wallpaper is back. begun and
+ * turned (when it was told to stop early) are moments in milliseconds; null once it is over.
  */
 export function secondAt(now: number, begun: number, turned: number | null) {
-  const run = Math.max(0, (turned ?? now) - begun) / 1000, into = run % (ROUND + REST), here = into < ROUND ? into : 0;
+  const here = Math.max(0, (turned ?? now) - begun) / 1000;
+  if (here >= ROUND) return null;
   if (turned === null) return here;
   const since = Math.max(0, now - turned) / 1000;
   if (!here) return null;
@@ -467,10 +470,10 @@ export function lightAt(t: number, calm: boolean): Light {
 /** The loose rocks are dragged in too: how far they have moved, and how much of them is gone. */
 export function shoved(x: number, y: number, t: number): [dx: number, dy: number, gone: number] {
   const dx = x - HIT[0], dy = y - HIT[1], far = Math.hypot(dx, dy) || 1;
-  // after everything is gone, new ones drift in from outside
-  if (t >= END) { const out = (900 * (1 - at(t).born) ** 1.6) / far; return [dx * out, dy * out, 0]; }
+  // after everything is gone, new ones are thrown out of the place where the next two touch
+  if (t >= END) { const out = at(t).born ** (0.85 + 0.5 * hash1(Math.round(x + y))); return [dx * (out - 1), dy * (out - 1), smooth(90, 24, far * out)]; }
   const luck = hash1(Math.round(x + y)), age = t - LOOSE - CRUMBLE * clamp((Math.min(440, 0.66 * far) - NEAR) / SPAN) ** (1 / EASE), k = clamp(age / ((0.8 + 1.3 * (far / 300) ** 0.8) * (0.9 + 0.3 * luck))), now = (1 - k * k) ** 0.667;
   const a = swept(t) * (0.62 + 0.4 * luck) * ((far / (far * now + 16)) ** 0.72 - (far / (far + 16)) ** 0.72), c = Math.cos(a) * now, s = Math.sin(a) * now;
   return k > 0 ? [dx * c - dy * s - dx, dx * s + dy * c - dy, smooth(80, 24, far * now)] : [0, 0, 0];
 }
-export const MIDDLE_OF_IT = HIT[0], BANG = GRIND, EVERY = ROUND + REST;
+export const MIDDLE_OF_IT = HIT[0], BANG = GRIND;
