@@ -65,8 +65,8 @@ export default function World() {
 
   const slot = slots[front], place = slot?.place ?? "valley", scene = slot?.scene ?? null, ready = status === "ready";
   const boxes = slots.map((s) => fit(s?.place ?? "valley", size.w || 1, size.h || 1, look)), box = boxes[front];
-  const live = useRef({ place, scene, front, hover, sound, size, look, hour, busy: false, rain: false, still: false, sips, bites, view: "valley" as View });
-  useEffect(() => { Object.assign(live.current, { place, scene, front, hover, sound, size, look, hour, sips, bites }); });
+  const live = useRef({ place, scene, front, hover, sound, size, look, hour, busy: false, rain: false, still: false, sips, bites, showing, view: "valley" as View });
+  useEffect(() => { Object.assign(live.current, { place, scene, front, hover, sound, size, look, hour, sips, bites, showing }); });
 
   /** Sets the light: the hour that was picked, the real one, or the one light a timeless place has. */
   const setLight = useCallback((instant = false) => { const { view: v, hour: picked, rain } = live.current, fixed = VIEWS[v].timeless; engine.current?.setTime(fixed ? 1 : (picked ?? skyAt(now())), instant); engine.current?.setRain(!fixed && !VIEWS[v].dry && rain, instant); }, []);
@@ -272,7 +272,7 @@ export default function World() {
   }, [light]);
   /** Gets the moving sky ready behind the scenes; it takes a few seconds the first time. */
   const rehearse = useCallback((s: Scene) => (show.current ??= import("./collision").then(async (story) => { const sky = s.stage && (await story.createCollision(s.stage)); return sky ? { sky, story } : null; }).catch(() => null)), []);
-  /** Lets the two worlds fall into each other, and brings the wallpaper back. */
+  /** Lets the two worlds fall into each other, and new ones take their place, over and over until it is stopped. */
   const animate = useCallback(async () => {
     const e = engine.current, { scene: s, front: f, look: at } = live.current;
     if (!e || !s?.stage || live.current.busy) return;
@@ -288,8 +288,12 @@ export default function World() {
       const phone = window.innerWidth / window.innerHeight < 1.1;
       if (phone) { setGliding(true); setLook(ready.story.MIDDLE_OF_IT); later(4200, () => setGliding(false)); }
       // nothing out here makes a sound, but the rover cannot keep quiet about it
-      if (rover) { stir([rover], bang); ambience.current?.rover(true, "ask"); later(bang - 3200, () => ambience.current?.rover(true, "think")); later(bang + 3600, () => ambience.current?.rover(false, "sigh")); }
-      later(bang - 1600, () => stir(all, 6500));
+      const watch = () => {
+        if (rover) { stir([rover], bang); ambience.current?.rover(true, "ask"); later(bang - 3200, () => ambience.current?.rover(true, "think")); later(bang + 3600, () => ambience.current?.rover(false, "sigh")); }
+        later(bang - 1600, () => stir(all, 6500));
+        later(ready.story.EVERY * 1000, watch);
+      };
+      watch();
       const over = layer.perform(ready, performance.now());
       e.refresh();
       await over;
@@ -461,12 +465,14 @@ export default function World() {
       if (drag.current.moved) { const half = size.w / box.scale / 2; setLook(Math.min(ART.w - half, Math.max(half, drag.current.look + by / box.scale))); }
       return;
     }
-    if (e.pointerType === "mouse" && !live.current.busy) light(nameAt(e));
+    if (e.pointerType === "mouse" && (!live.current.busy || live.current.showing === "on")) { const name = nameAt(e); light(live.current.showing === "on" && name !== "rocket" ? null : name); }
   };
   const onDown = (e: ReactPointerEvent) => { if (e.pointerType !== "mouse") { drag.current = { x: e.clientX, look: -box.left / box.scale + size.w / box.scale / 2, moved: false }; e.currentTarget.setPointerCapture(e.pointerId); } };
   const onUp = (e: ReactPointerEvent) => {
     const wasDrag = drag.current?.moved;
     drag.current = null;
+    // while the sky puts on its show only the rocket still answers
+    if (!wasDrag && live.current.showing === "on" && nameAt(e) === "rocket") { void launch(); return; }
     if (wasDrag || live.current.busy) return;
     if (isItem(place)) { if (!held(e)) go("table"); return; } // a press beside it puts it back
     const name = nameAt(e);
@@ -495,7 +501,7 @@ export default function World() {
       {[0, 1].map((i) => {
         const s = slots[i], b = boxes[i], used = i === front;
         return (
-          <div key={i} ref={(d) => { layers.current[i] = d; }} className={styles.layer} style={{ visibility: s && used ? "visible" : "hidden" }} inert={!used || moving || showing !== "no"}>
+          <div key={i} ref={(d) => { layers.current[i] = d; }} className={styles.layer} style={{ visibility: s && used ? "visible" : "hidden" }} inert={!used || moving}>
             <div className={styles.window} style={{ height: b.height }}>
               <div
                 ref={(d) => { pictures.current[i] = d; }} className={styles.picture} data-gliding={gliding && used} data-point={!!hover && TAKES(hover)}
@@ -505,11 +511,11 @@ export default function World() {
                 <canvas ref={(c) => { if (c) panes.current[i].picture = c; }} aria-hidden />
                 <div ref={(d) => { if (d) panes.current[i].veil = d; }} className={styles.veil} />
                 <canvas ref={(c) => { if (c) panes.current[i].hands = c; }} className={styles.hands} aria-hidden />
-                {s && used && ready && !moving && !sipping && showing === "no" && above(s.place, s.scene.regions).filter(([name]) => name !== "rocket" || !flying).map(([name, x, y]) => (
+                {s && used && ready && !moving && !sipping && above(s.place, s.scene.regions).filter(([name]) => (name === "rocket" ? !flying : showing === "no")).map(([name, x, y]) => (
                   <span key={name} className={styles.hint} data-shown={shown(name)} data-lit={name === hover} style={{ left: `${(x / ART.w) * 100}%`, top: `${(y / ART.h) * 100}%` }} aria-hidden><Icon name={ICON[name]} size={place === "valley" ? 3 : 2} />{hint(name, sips, bites)}</span>
                 ))}
                 {/* the same objects for keyboards and screen readers */}
-                {s && used && !isItem(s.place) && Object.entries(s.scene.regions).filter(([name]) => TAKES(name)).map(([name, r]) => <Reach key={name} name={name} label={hint(name, sips, bites)} area={r} disabled={moving || sipping || (name === "rocket" && flying)} onLight={light} onTake={take} />)}
+                {s && used && !isItem(s.place) && Object.entries(s.scene.regions).filter(([name]) => TAKES(name)).map(([name, r]) => <Reach key={name} name={name} label={hint(name, sips, bites)} area={r} disabled={moving || sipping || (name === "rocket" ? flying : showing !== "no")} onLight={light} onTake={take} />)}
                 {/* the real pages, screens and cards, lying on their things from the start */}
                 {seated.includes(i) && ITEMS.map((name) => {
                   const f = FACE[name], held = inHand === name, live = held && s?.place === name && !moving;

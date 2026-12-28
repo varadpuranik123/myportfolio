@@ -171,11 +171,11 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       tint[i] = pack(Math.floor(over[i * 4] * a), Math.floor(over[i * 4 + 1] * a), Math.floor(over[i * 4 + 2] * a));
     }
   }
-  /** Firelight, the flash and the dark, on everything that stands in front of the sky. */
+  /** Firelight, and the dark, on everything that stands in front of the sky. */
   function glare(show: Showing) {
-    const { warm, flash, dark, shake } = show.story.lightAt(show.t, still), fire = [255, 140, 60];
+    const { warm, dark, shake } = show.story.lightAt(show.t, still), fire = [255, 140, 60];
     for (let i = 0; i < 256; i++) {
-      const [r, g, b] = [0, 1, 2].map((j) => { const v = (colors[i] >> (8 * j)) & 255, w = Math.min(255, v * (1 - dark) + fire[j] * warm * 0.35 * (v / 255 + 0.2)); return Math.round(w + (255 - w) * flash * 0.7); });
+      const [r, g, b] = [0, 1, 2].map((j) => { const v = (colors[i] >> (8 * j)) & 255; return Math.round(Math.min(255, v * (1 - dark) + fire[j] * warm * 0.35 * (v / 255 + 0.2))); });
       colors[i] = pack(r, g, b);
     }
     // the ground trembles; the picture grows a little so its edges never show
@@ -356,7 +356,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       for (let j = 0; j < long; j++) { const X = Math.round(hx + j), Y = Math.round(hy - j * 0.52), a = show * (1 - j / long) ** 1.6; for (let i = 0; i <= (j < 5 + 5 * m.near ? 1 : 0); i++) if (X >= x0 && X < x1 && Y + i >= 0 && Y + i < floor) blend((Y + i) * W + X, 255, 226 + 29 * a, 255, a); }
     }
     if (air.motes) {
-      const [kind, much] = air.motes, total = Math.round((kind === "snow" ? 90 + 150 * wet : kind === "sparks" ? 54 * (1 - 0.6 * wet) : kind === "embers" ? 150 * (showing ? Math.max(0, 1 - showing.t * 1.2) : 1) : 60) * much);
+      const [kind, much] = air.motes, total = Math.round((kind === "snow" ? 90 + 150 * wet : kind === "sparks" ? 54 * (1 - 0.6 * wet) : kind === "embers" ? 150 * (showing ? 1 - showing.story.hushed(showing.t) : 1) : 60) * much);
       const dot = (X: number, Y: number, r: number, g: number, b: number, a: number) => { if (X >= x0 && X < x1 && Y >= 0 && Y < floor) blend(Y * W + X, r, g, b, a); };
       for (let n = 0; n < total; n++) {
         const m = motes[n];
@@ -455,14 +455,14 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
     },
     /** Sends the rocket off; done once it stands in its place again. */
     launch(now: number) { return new Promise<void>((done) => { if (flight || !scene?.regions.rocket) done(); else flight = { begun: now, done }; }); },
-    /** Sets the sky going; done once the wallpaper is back. */
+    /** Sets the sky going, round after round; done once it has been told to stop and the wallpaper is back. */
     perform(show: Show, now: number) { return new Promise<void>((done) => {
       const { map, stage } = scene!, stands: number[] = [];
       for (let i = 0; i < map!.length; i++) if (map![i] !== stage!.sky) stands.push(i);
       solid = Uint32Array.from(stands); // the only dots that still have to be worked out here
       showing = { ...show, begun: now, turned: null, t: 0, done }; whole = true;
     }); },
-    /** Enough: back to the wallpaper, quickly. */
+    /** Enough: on to the wallpaper, whichever way is shorter. */
     halt(now: number) { if (showing && showing.turned === null) showing.turned = now; },
     refill(reel: Pour, now: number) { return new Promise<void>((done) => { pouring = { reel, from: mug.fill, start: now, done }; }); },
     paint(now: number, dt: number, time: number, wet: number, clock: number) {
@@ -493,7 +493,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       curtain.style.opacity = held && !held.down ? (s.dark ? "0.56" : "0.46") : "0";
       art.putImageData(image, 0, 0, x0, 0, x1 - x0, s.height);
       if (showing) {
-        showing.sky.draw(showing.t, mixed, over, x0, x1, still);
+        showing.sky.draw(showing.t, mixed, over, x0, x1);
         art.globalCompositeOperation = "destination-over";
         art.drawImage(showing.sky.canvas, x0, 0, x1 - x0, s.height, x0, 0, x1 - x0, s.height);
         art.globalCompositeOperation = "source-over";
