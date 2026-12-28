@@ -16,7 +16,7 @@ function helmet(s, x, y, r) {
   for (let u = -r * 0.72; u <= r * 0.72; u++) for (let v = 0; v < Math.max(2, r * 0.2); v++) s.dab(x + u, y + r * 0.86 + v, R.silver, 0.72 - 0.3 * (u / r));
 }
 /** up 0..1 raises the neck, wave turns the arm, roll turns the wheels. */
-function rover(s, x, y, k, { up = 0, wave = 0, roll = 0, blink = 0 } = {}) {
+export function rover(s, x, y, k, { up = 0, wave = 0, roll = 0, blink = 0 } = {}) {
   const b = (x0, y0, x1, y1, ramp, v) => s.poly([[x + x0 * k, y + y0 * k], [x + x1 * k, y + y0 * k], [x + x1 * k, y + y1 * k], [x + x0 * k, y + y1 * k]], ramp, v);
   const wheel = (cx, near) => { for (let v = -4.4 * k; v <= 4.4 * k; v++) for (let u = -4.4 * k; u <= 4.4 * k; u++) { const q = Math.hypot(u, v) / (4.4 * k), a = Math.atan2(v, u) + roll * 0.5; if (q <= 1) s.dab(x + cx * k + u, y - 4.4 * k + v, q > 0.72 ? R.dark : R.silver, q > 0.72 ? 0.3 + (Math.sin(a * 9) > 0.4 ? 0.3 : 0) : (near ? 0.55 : 0.3) + 0.2 * Math.cos(a * 3)); } };
   wheel(-9, 0); wheel(3, 0); wheel(14, 0);

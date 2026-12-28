@@ -2,10 +2,10 @@
 
 import { flushSync } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { createAmbience, type Ambience } from "./ambience";
+import { createAmbience, type Ambience, type Said } from "./ambience";
 import { now, skyAt } from "./clock";
 import { Beside, Surface } from "./CloseUp";
-import { createEngine, loadCached, loadReel, type Air, type Eat, type Engine, type Lift, type Panes, type Pour, type Rect, type Region, type Scene, type Sip } from "./engine";
+import { createEngine, loadCached, loadReel, type Air, type Eat, type Engine, type Lift, type Panes, type Pour, type Rect, type Region, type Scene, type Show, type Sip } from "./engine";
 import { ART, FAR, NEAR, fit, zoom } from "./fit";
 import { Icon } from "./Icon";
 import { PROJECTS } from "./projects";
@@ -30,6 +30,8 @@ const SUMMIT = 640, TABLE = 1172;
 const HOURS = ["Dawn", "Day", "Dusk", "Night"] as const;
 
 const placeInAddress = (): Place => { const h = location.hash.slice(1); return h === "table" || (ITEMS as string[]).includes(h) ? (h as Place) : "valley"; };
+/** A scenery and every other version of it, the first one first. */
+const versions = (view: View) => { const first = VIEWS[view].of ?? view; return (Object.keys(VIEWS) as View[]).filter((v) => v === first || VIEWS[v].of === first); };
 const isItem = (p: Place): p is Item => p !== "valley" && p !== "table";
 const settled = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 
@@ -55,6 +57,7 @@ export default function World() {
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [hour, setHour] = useState<number | null>(null);
   const [view, setView] = useState<View | null>(null); // which scenery, once the address has been read
+  const [showing, setShowing] = useState<"no" | "soon" | "on">("no"), [playable, setPlayable] = useState(true), show = useRef<Promise<Show | null> | null>(null);
   const [sound, setSound] = useState(true), [heard, setHeard] = useState(false);
 
   const slot = slots[front], place = slot?.place ?? "valley", scene = slot?.scene ?? null, ready = status === "ready";
@@ -64,6 +67,8 @@ export default function World() {
 
   /** Sets the light: the hour that was picked, the real one, or the one light a timeless place has. */
   const setLight = useCallback((instant = false) => { const { view: v, hour: picked, rain } = live.current, fixed = VIEWS[v].timeless; engine.current?.setTime(fixed ? 1 : (picked ?? skyAt(now())), instant); engine.current?.setRain(!fixed && !VIEWS[v].dry && rain, instant); }, []);
+  /** What the music needs to know: where you are, and how late it is. */
+  const listen = useCallback(() => ({ sky: live.current.hour ?? skyAt(now()), tune: VIEWS[live.current.view].tune ?? null }), []);
   /** Lays a thing's page exactly on it: on the table (-1), or at any frame of its way up. */
   const lay = useCallback((name: string, frame: number) => {
     const page = surfaces.current[`${rests.current.seat} ${name}`], face = FACE[name], quad = frame < 0 ? rests.current.quads[name] : lifts.current[name]?.quads[frame];
@@ -262,6 +267,38 @@ export default function World() {
       live.current.busy = false;
     }
   }, [light]);
+  /** Gets the moving sky ready behind the scenes; it takes a few seconds the first time. */
+  const rehearse = useCallback((s: Scene) => (show.current ??= import("./collision").then(async (story) => { const sky = s.stage && (await story.createCollision(s.stage)); return sky ? { sky, story } : null; }).catch(() => null)), []);
+  /** Lets the two worlds fall into each other, and brings the wallpaper back. */
+  const animate = useCallback(async () => {
+    const e = engine.current, { scene: s, front: f, look: at } = live.current;
+    if (!e || !s?.stage || live.current.busy) return;
+    live.current.busy = true;
+    const timers: ReturnType<typeof setTimeout>[] = [], later = (ms: number, act: () => void) => timers.push(setTimeout(act, ms));
+    try {
+      light(null);
+      setShowing("soon");
+      const ready = await rehearse(s);
+      if (!ready || ready.sky.lost() || engine.current !== e) { show.current = null; setPlayable(!!ready); return; }
+      setShowing("on");
+      const layer = e.layers[f], all = Object.values(s.regions).map((r) => r.id), stir = (ids: number[], ms: number) => { for (const id of ids) layer.stir(id, false, performance.now(), ms); }, rover = s.regions.rover?.id, bang = ready.story.BANG * 1000;
+      const phone = window.innerWidth / window.innerHeight < 1.1;
+      if (phone) { setGliding(true); setLook(ready.story.MIDDLE_OF_IT); later(4200, () => setGliding(false)); }
+      // nothing out here makes a sound, but the rover cannot keep quiet about it
+      if (rover) { stir([rover], bang); ambience.current?.rover(true, "ask"); later(bang - 3200, () => ambience.current?.rover(true, "think")); later(bang + 3600, () => ambience.current?.rover(false, "sigh")); }
+      later(bang - 1600, () => stir(all, 6500));
+      const over = layer.perform(ready, performance.now());
+      e.refresh();
+      await over;
+      if (rover) ambience.current?.rover(true, "glad");
+      if (phone) { setGliding(true); setLook(at); setTimeout(() => setGliding(false), 4200); }
+    } finally {
+      timers.forEach(clearTimeout);
+      setShowing("no");
+      live.current.busy = false;
+    }
+  }, [light, rehearse]);
+  const stopShow = useCallback(() => { const { front: f } = live.current; engine.current?.layers[f].halt(performance.now()); engine.current?.refresh(); }, []);
   const take = useCallback((name: string) => { if (name === "coffee" || name === "kettle" || name === "croissant") void serve(name); else if (TAKES(name)) go(name as Place); }, [go, serve]);
 
   /* start: picture, clock, weather, address, sound */
@@ -302,7 +339,7 @@ export default function World() {
     const clock = setInterval(() => setLight(), 20_000), forecast = setInterval(() => void setWeather(), 900_000);
 
     const events = new AbortController(), { signal } = events;
-    addEventListener("popstate", () => void travel(), { signal });
+    addEventListener("popstate", () => { stopShow(); void travel(); }, { signal });
     document.addEventListener("visibilitychange", () => {
       e.setAwake(!document.hidden);
       ambience.current?.rest(document.hidden || !live.current.sound);
@@ -311,7 +348,7 @@ export default function World() {
     // Browsers only allow sound after a click or key press, so it starts with the first one.
     const wake = (event: Event) => {
       if (ambience.current || !live.current.sound || (event.target as Element).closest?.("[data-sound]")) return;
-      ambience.current = createAmbience(() => ({ sky: live.current.hour ?? skyAt(now()), rain: live.current.rain, silent: VIEWS[live.current.view].hushed }));
+      ambience.current = createAmbience(listen);
       void ambience.current.on();
       setHeard(true);
     };
@@ -324,11 +361,13 @@ export default function World() {
       e.destroy();
       ambience.current?.destroy();
       ambience.current = null; engine.current = null;
+      void show.current?.then((s) => s?.sky.destroy());
+      show.current = null;
     };
-  }, [travel, lay, setLight]);
+  }, [travel, lay, setLight, listen, stopShow]);
 
   /* Back or Forward pressed in the middle of a move is followed once the move is over */
-  useEffect(() => { if (ready && !moving && !sipping) void travel(); }, [ready, moving, sipping, travel]);
+  useEffect(() => { if (ready && !moving && !sipping && showing === "no") void travel(); }, [ready, moving, sipping, showing, travel]);
 
   /* on a phone, look at the two summits first, then over to the table */
   useEffect(() => {
@@ -352,10 +391,36 @@ export default function World() {
     addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
       const p = live.current.place;
+      stopShow();
       if (p !== "valley") go(p === "table" ? "valley" : "table");
     }, { signal: events.signal });
     return () => events.abort();
-  }, [go]);
+  }, [go, stopShow]);
+
+  /* a sky that can move is made ready as soon as it is on screen */
+  const staged = ready && place === "valley" && !moving && scene?.stage ? scene : null;
+  useEffect(() => { if (!staged) return; const t = setTimeout(() => void rehearse(staged).then((s) => { if (!s) setPlayable(false); }), 700); return () => clearTimeout(t); }, [staged, rehearse]);
+
+  /* the rover talks when it moves: when you point at it, and now and then by itself */
+  const roving = ready && place === "valley" && !moving && showing === "no" && !!scene?.regions.rover, met = hover === "rover";
+  useEffect(() => {
+    if (!roving) return;
+    const say = (list: Said[]) => list[Math.floor(Math.random() * list.length)];
+    if (met) {
+      ambience.current?.rover(true, say(["hello", "glad"]));
+      const more = setInterval(() => ambience.current?.rover(Math.random() > 0.5, say(["ask", "glad", "think", "hello"])), 3400);
+      return () => { clearInterval(more); ambience.current?.rover(false, "sigh"); };
+    }
+    if (live.current.still) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const wait = (ms: number) => { timer = setTimeout(() => {
+      const id = live.current.scene?.regions.rover?.id;
+      if (id && !document.hidden) { engine.current?.layers[live.current.front].stir(id, false, performance.now(), 2300); ambience.current?.rover(true, say(["think", "ask", "hello"])); }
+      wait(13_000 + Math.random() * 12_000);
+    }, ms); };
+    wait(5000);
+    return () => clearTimeout(timer);
+  }, [roving, met]);
 
   /* pointing at things */
   const drag = useRef<{ x: number; look: number; moved: boolean } | null>(null);
@@ -387,7 +452,7 @@ export default function World() {
     const on = !(sound && heard);
     setSound(on); setHeard(true);
     live.current.sound = on;
-    if (on && !ambience.current) ambience.current = createAmbience(() => ({ sky: live.current.hour ?? skyAt(now()), rain: live.current.rain, silent: VIEWS[live.current.view].hushed }));
+    if (on && !ambience.current) ambience.current = createAmbience(listen);
     if (on) void ambience.current?.on(); else ambience.current?.off();
   };
   const pickHour = (i: number) => {
@@ -400,12 +465,12 @@ export default function World() {
   const shown = (name: string) => name === hover || (place === "valley" && name === "table") || (place === "table" && ITEMS.indexOf(name as Item) >= 0 && ITEMS.indexOf(name as Item) < laid);
   const on = sound && heard;
   return (
-    <main ref={stage} className={styles.stage} data-place={place} data-tall={box.tall} data-ready={ready} data-moving={moving}>
+    <main ref={stage} className={styles.stage} data-place={place} data-tall={box.tall} data-ready={ready} data-moving={moving} data-showing={showing === "on"}>
       <h1 className={styles.hidden}>Varad Puranik, designer and developer</h1>
       {[0, 1].map((i) => {
         const s = slots[i], b = boxes[i], used = i === front;
         return (
-          <div key={i} ref={(d) => { layers.current[i] = d; }} className={styles.layer} style={{ visibility: s && used ? "visible" : "hidden" }} inert={!used || moving}>
+          <div key={i} ref={(d) => { layers.current[i] = d; }} className={styles.layer} style={{ visibility: s && used ? "visible" : "hidden" }} inert={!used || moving || showing !== "no"}>
             <div className={styles.window} style={{ height: b.height }}>
               <div
                 ref={(d) => { pictures.current[i] = d; }} className={styles.picture} data-gliding={gliding && used} data-point={!!hover && TAKES(hover)}
@@ -415,7 +480,7 @@ export default function World() {
                 <canvas ref={(c) => { if (c) panes.current[i].picture = c; }} aria-hidden />
                 <div ref={(d) => { if (d) panes.current[i].veil = d; }} className={styles.veil} />
                 <canvas ref={(c) => { if (c) panes.current[i].hands = c; }} className={styles.hands} aria-hidden />
-                {s && used && ready && !moving && !sipping && above(s.place, s.scene.regions).map(([name, x, y]) => (
+                {s && used && ready && !moving && !sipping && showing === "no" && above(s.place, s.scene.regions).map(([name, x, y]) => (
                   <span key={name} className={styles.hint} data-shown={shown(name)} data-lit={name === hover} style={{ left: `${(x / ART.w) * 100}%`, top: `${(y / ART.h) * 100}%` }} aria-hidden><Icon name={ICON[name]} size={place === "valley" ? 3 : 2} />{hint(name, sips, bites)}</span>
                 ))}
                 {/* the same objects for keyboards and screen readers */}
@@ -451,7 +516,14 @@ export default function World() {
       </div>}
       {!isItem(place) && !(box.tall && place === "table") && (
         <div className={`${styles.hours} ${styles.views}`} role="group" aria-label="Scenery">
-          {(Object.keys(VIEWS) as View[]).map((v) => <button key={v} type="button" disabled={moving} aria-pressed={view === v} aria-label={VIEWS[v].name} title={VIEWS[v].name} onPointerEnter={() => void loadCached(VIEWS[v].scenes[base(place)]).catch(() => {})} onClick={() => void change(v)}><Icon name={VIEWS[v].icon} /><span>{VIEWS[v].name}</span></button>)}
+          {(Object.keys(VIEWS) as View[]).filter((v) => !VIEWS[v].of).map((v) => <button key={v} type="button" disabled={moving} aria-pressed={!!view && (VIEWS[view].of ?? view) === v} aria-label={VIEWS[v].name} title={VIEWS[v].name} onPointerEnter={() => void loadCached(VIEWS[v].scenes[base(place)]).catch(() => {})} onClick={() => { if (!view || VIEWS[view].of !== v) void change(v); }}><Icon name={VIEWS[v].icon} /><span>{VIEWS[v].name}</span></button>)}
+        </div>
+      )}
+      {/* a scenery that comes in more than one version */}
+      {view && !isItem(place) && !(box.tall && place === "table") && versions(view).length > 1 && (
+        <div className={`${styles.hours} ${styles.versions}`} role="group" aria-label={`Versions of ${VIEWS[VIEWS[view].of ?? view].name}`}>
+          {versions(view).map((v, i) => <button key={v} type="button" disabled={moving} aria-pressed={view === v} onPointerEnter={() => void loadCached(VIEWS[v].scenes[base(place)]).catch(() => {})} onClick={() => void change(v)}><Icon name={VIEWS[v].icon} />Version {i + 1}</button>)}
+          {scene?.stage && playable && place === "valley" && <button type="button" className={styles.animate} disabled={moving || showing === "soon"} onClick={() => { if (showing === "on") stopShow(); else void animate(); }}><Icon name={showing === "on" ? "stop" : "play"} />{showing === "on" ? "Stop" : showing === "soon" ? "Getting ready" : "Animate"}</button>}
         </div>
       )}
       {status === "failed" && <p className={styles.notice} role="alert">This view couldn’t be loaded. Check your connection, then reload the page.</p>}

@@ -131,12 +131,14 @@ export function wide(world) {
     finish(base, over, region) {
       const kept = hold(region, base), s = new Sheet(W, H, base, over, region), far = new Brush(s), near = new Brush(s, view, LIFT);
       region.fill(0);
-      world.behind?.(far); world.ground(near); world.landmark?.(near);
+      world.behind?.(far);
+      if (world.sky) region.fill(world.sky); // what is painted from here on stands in front of the sky
+      world.ground(near); world.landmark?.(near);
       back(kept, base, over);
       for (const [k] of kept) region[k] = 1;
       vapour(over);
       world.above?.(near);
-      return { sprites: cast(world), white: WHITE, ...(world.dark && { dark: true }) };
+      return { sprites: cast(world), white: WHITE, ...(world.dark && { dark: true }), ...world.also?.() };
     },
   };
 }

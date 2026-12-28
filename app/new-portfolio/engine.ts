@@ -4,6 +4,8 @@
  * layer says which object a pixel belongs to, and small frames bring the animals,
  * the train and the coffee cup to life.
  */
+import type { Collision, Stage } from "./collision";
+
 type PaletteData = { colors: string; cycles: [lo: number, count: number, speed: number][] };
 export type Rect = { x: number; y: number; w: number; h: number };
 export type Region = Rect & { id: number };
@@ -15,7 +17,7 @@ type Sprite = Rect & {
 };
 type Mirror = { meet: number; peak: number; curve: number; bend: number };
 type Ramp = { lo: number; n: number };
-type SceneFile = { /** Steps back into the dark, not into white, behind whatever you hold. */ dark?: boolean; steam?: Ramp; /** The lightest white of the scene, whatever the hour. */ white: number; quads?: Record<string, number[]>; width: number; height: number; base: PaletteData; over: PaletteData; regions?: Record<string, Region>; frames?: Record<string, Rect>; sprites?: Sprite[]; mirror?: Mirror };
+type SceneFile = { /** Steps back into the dark, not into white, behind whatever you hold. */ dark?: boolean; steam?: Ramp; /** The lightest white of the scene, whatever the hour. */ white: number; quads?: Record<string, number[]>; width: number; height: number; base: PaletteData; over: PaletteData; regions?: Record<string, Region>; frames?: Record<string, Rect>; sprites?: Sprite[]; mirror?: Mirror; /** A sky that can be set in motion. */ stage?: Stage };
 type Shot = Rect & { at: number; k: number };
 /** Frames of one thing on the move. k is how much each is enlarged. */
 type Frames<T> = T & { sprites: Shot[]; data: Uint8Array };
@@ -26,16 +28,16 @@ export type Eat = Frames<{ back: number; go: number; down: number; up: number; m
 type Palette = { colors: Uint8Array; cycles: Float32Array };
 export type Scene = {
   width: number; height: number; base: Uint8Array; over: Uint8Array; map: Uint8Array | null; palettes: [Palette, Palette];
-  regions: Record<string, Region>; frames: Record<string, Rect>; sprites: Sprite[]; cells: Uint8Array | null; mirror: Mirror | null; steam: Ramp | null; dark: boolean; white: number; quads: Record<string, number[]>;
+  regions: Record<string, Region>; frames: Record<string, Rect>; sprites: Sprite[]; cells: Uint8Array | null; mirror: Mirror | null; steam: Ramp | null; dark: boolean; white: number; quads: Record<string, number[]>; stage: Stage | null;
   /** Pixels that change by themselves, and the pixels of each object. */
   live: Uint32Array; parts: Map<number, Uint32Array>;
 };
 /** What falls or drifts through a scene, and how far down the picture it may go. */
-export type Air = { rain: number; petals: number; floor: number; /** Shooting stars, many more of them in place of rain. */ meteors?: number; /** Small things that fill the air, and how many. */ motes?: [kind: "bubbles" | "snow" | "sparks", much: number] };
+export type Air = { rain: number; petals: number; floor: number; /** Shooting stars, many more of them in place of rain. */ meteors?: number; /** Small things that fill the air, and how many. */ motes?: [kind: "bubbles" | "snow" | "sparks" | "embers", much: number] };
 
 /** A 4 by 4 order for thinning a thing out dot by dot. */
 const FADE = [0.5, 8.5, 2.5, 10.5, 12.5, 4.5, 14.5, 6.5, 3.5, 11.5, 1.5, 9.5, 15.5, 7.5, 13.5, 5.5].map((v) => v / 16);
-const HOURS = 4, PAINT_MS = 1000 / 30, ABOVE = new Set([2, 8]);
+const ART_W = 1536, ART_H = 864, HOURS = 4, PAINT_MS = 1000 / 30, ABOVE = new Set([2, 8]);
 const bytes = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 const pack = (r: number, g: number, b: number) => (255 << 24) | (Math.min(255, b) << 16) | (Math.min(255, g) << 8) | Math.min(255, r);
 
@@ -62,9 +64,9 @@ async function loadScene(name: string): Promise<Scene> {
   for (let i = 0; i < size; i++) {
     if (over[i] || turns[base[i] * 3 + 1]) live.push(i);
     const id = map?.[i];
-    if (id && !ABOVE.has(id)) { const list = parts.get(id); if (list) list.push(i); else parts.set(id, [i]); }
+    if (id && !ABOVE.has(id) && id !== file.stage?.sky) { const list = parts.get(id); if (list) list.push(i); else parts.set(id, [i]); }
   }
-  return { width, height, base, over, map, palettes, regions: file.regions ?? {}, frames: file.frames ?? {}, sprites: file.sprites ?? [], cells, mirror: file.mirror ?? null, steam: file.steam ?? null, dark: file.dark ?? false, white: file.white, quads: file.quads ?? {}, live: Uint32Array.from(live), parts: new Map([...parts].map(([k, v]) => [k, Uint32Array.from(v)])) };
+  return { width, height, base, over, map, palettes, regions: file.regions ?? {}, frames: file.frames ?? {}, sprites: file.sprites ?? [], cells, mirror: file.mirror ?? null, steam: file.steam ?? null, dark: file.dark ?? false, white: file.white, quads: file.quads ?? {}, stage: file.stage ?? null, live: Uint32Array.from(live), parts: new Map([...parts].map(([k, v]) => [k, Uint32Array.from(v)])) };
 }
 
 /** This moment's 256 colours, as rows of r, g, b, a. */
@@ -115,6 +117,9 @@ type Drinking = { reel: Sip; sip: number; start: number; done: () => void };
 /** A croissant on its way round: which frame to show at each step, and when the bite happens. */
 type Eating = { reel: Eat; steps: { i: number; cut?: number }[]; bite: number; to: number; start: number; done: () => void };
 const EAT_FPS = 20;
+/** The sky in motion: it paints itself on another canvas, which is laid behind the moon. */
+export type Show = { sky: Collision; story: typeof import("./collision") };
+type Showing = Show & { begun: number; turned: number | null; t: number; done: () => void };
 type Pouring = { reel: Pour; from: number; start: number; done: () => void };
 
 /** The picture, a veil that quietens it, and a clear sheet on top for whatever is in your hands. */
@@ -123,14 +128,14 @@ export type Panes = { picture: HTMLCanvasElement; veil: HTMLElement; hands: HTML
 export type Follow = (name: string, frame: number) => void;
 /** The scene on one set of panes. */
 function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, still: boolean, mug: Cup, follow: Follow) {
-  const screen = canvas.getContext("2d", { alpha: false })!, small = document.createElement("canvas"), art = small.getContext("2d", { alpha: false })!;
+  const screen = canvas.getContext("2d", { alpha: false })!, small = document.createElement("canvas"), art = small.getContext("2d")!;
   const over2 = sheet.getContext("2d")!, cell = document.createElement("canvas"), stamp = cell.getContext("2d")!;
   let image = new ImageData(1, 1), output = new Uint32Array(image.data.buffer), clean = new Uint32Array(1);
   let scene: Scene | null = null, enlarge = 1, columns: [number, number] = [0, 0], air: Air = { rain: 0, petals: 0, floor: 0 }, whole = true, key = "";
   const warmth = new Float32Array(16), warmthGoal = new Float32Array(16), acting = new Map<string, Acting>();
   const mixed = new Float32Array(1024), sunny = new Float32Array(1024), over = new Float32Array(1024), colors = new Uint32Array(256), hazy = new Uint32Array(256), tint = new Uint32Array(256), keep = new Uint16Array(256);
   const bright = Array.from({ length: 16 }, () => new Uint32Array(256));
-  let held: Held | null = null, sipping: Drinking | null = null, pouring: Pouring | null = null, eating: Eating | null = null, steam = 1;
+  let held: Held | null = null, sipping: Drinking | null = null, pouring: Pouring | null = null, eating: Eating | null = null, showing: Showing | null = null, solid: Uint32Array | null = null, steam = 1;
   /* what the clear sheet shows: which frames, and a note of it so it is only redrawn when that changes */
   let inHand: [r: { sprites: Shot[]; data: Uint8Array }, i: number, cut?: number][] = [], shownNote = "", papered = "", beat = 0;
 
@@ -165,19 +170,33 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       tint[i] = pack(Math.floor(over[i * 4] * a), Math.floor(over[i * 4 + 1] * a), Math.floor(over[i * 4 + 2] * a));
     }
   }
+  /** Firelight, the flash and the dark, on everything that stands in front of the sky. */
+  function glare(show: Showing) {
+    const { warm, flash, dark, shake } = show.story.lightAt(show.t, still), fire = [255, 140, 60];
+    for (let i = 0; i < 256; i++) {
+      const [r, g, b] = [0, 1, 2].map((j) => { const v = (colors[i] >> (8 * j)) & 255, w = Math.min(255, v * (1 - dark) + fire[j] * warm * 0.35 * (v / 255 + 0.2)); return Math.round(w + (255 - w) * flash * 0.7); });
+      colors[i] = pack(r, g, b);
+    }
+    // the ground trembles; the picture grows a little so its edges never show
+    const go = shake * enlarge, x = Math.sin(show.t * 43) * go, y = Math.sin(show.t * 34 + 2) * go;
+    canvas.style.transform = shake > 0.15 ? `translate(${((x / (ART_W * enlarge)) * 100).toFixed(3)}%, ${((y / (ART_H * enlarge)) * 100).toFixed(3)}%) scale(${(1 + (shake * 2.2) / ART_H).toFixed(4)})` : "";
+  }
+  function endShow() { const s = showing; showing = null; solid = null; whole = true; key = ""; canvas.style.transform = ""; s?.done(); }
   const lookup = (id: number) => (id && ABOVE.has(id) ? hazy : id && warmth[id] > 0.01 ? bright[id] : colors);
   /** Things that move are never part of the world above, whatever their number. */
   const lit = (id: number) => (id && warmth[id] > 0.01 ? bright[id] : colors);
   function settle(s: Scene, i: number) {
+    if (showing && s.map![i] === s.stage!.sky) { clean[i] = 0; return; } // left open for the sky behind
     const c = lookup(s.map ? s.map[i] : 0)[s.base[i]], o = s.over[i], k = keep[o];
     clean[i] = k === 256 ? c : tint[o] + (((((c & 0xff00ff) * k) >>> 8) & 0xff00ff) | (((((c >>> 8) & 0xff) * k) >>> 8) << 8));
   }
 
   function blend(i: number, r: number, g: number, b: number, a: number) {
     const c = output[i], k = 1 - a;
+    if (!c && a < 0.5) return;
     output[i] = pack(Math.round((c & 255) * k + r * a), Math.round(((c >> 8) & 255) * k + g * a), Math.round(((c >> 16) & 255) * k + b * a));
   }
-  function blit(s: Scene, data: Uint8Array, at: number, box: Rect, x0: number, y0: number, zoom: number, colorsOf: Uint32Array, clip: [number, number] = columns, flip = false, hug = false, fade = 0) {
+  function blit(s: Scene, data: Uint8Array, at: number, box: Rect, x0: number, y0: number, zoom: number, colorsOf: Uint32Array, clip: [number, number] = columns, flip = false, hug = false, fade = 0, behind = -1) {
     const m = s.mirror;
     for (let j = 0; j < box.h * zoom; j++) for (let i = 0; i < box.w * zoom; i++) {
       const c = data[at + ((j / zoom) | 0) * box.w + ((i / zoom) | 0)];
@@ -187,7 +206,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       let y = y0 + j;
       if (hug && m) y = Math.round(y + m.bend * (x - m.peak) ** 2);
       if (flip && m) y = Math.round(2 * m.meet - y + m.curve * (x - m.peak) ** 2);
-      if (y >= 0 && y < s.height) output[y * s.width + x] = colorsOf[c];
+      if (y >= 0 && y < s.height && (behind < 0 || s.map![y * s.width + x] === behind)) output[y * s.width + x] = colorsOf[c];
     }
   }
   const shot = (s: Scene, r: { sprites: Shot[]; data: Uint8Array }, i: number) => { const f = r.sprites[i]; blit(s, r.data, f.at, f, f.x * f.k, f.y * f.k, f.k, colors); };
@@ -217,22 +236,23 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       // things in your hands are not on the table, and their shadows go with them
       const [what, shade] = q.name.split("-shadow"), lifted = shade !== undefined;
       if (what === "coffee" && sipping && !lifted) continue;
-      let away = 0;
+      let away = 0, push = [0, 0];
       if (held?.name === what) { const i = reach(held, now); away = Math.min(1, (i + 1) / 9); if (!lifted) { if (i >= 0 && i < UNDER) shot(s, held.reel, i); if (i >= 0) continue; } }
       if (pouring && what === "kettle") { const { i } = pourAt(pouring, now); away = Math.min(1, (i + 1) / 6); if (!lifted) { if (i >= 0 && i < 5) shot(s, pouring.reel, i); if (i >= 0) continue; } }
       if (sipping && lifted && what === "coffee") away = 1;
       if (eating && what === "croissant") { if (!lifted) continue; away = 1; }
       if (what === "croissant" && lifted && mug.bites) away = 1;
+      if (showing && q.drift) { const [dx, dy, gone] = showing.story.shoved(q.x + q.w / 2, q.y + q.h / 2, showing.t); push = [Math.round(dx), Math.round(dy)]; away = Math.max(away, gone); }
       if (away >= 1) continue;
       const frames = a.mode === "rest" ? q.rest : (q[a.mode] ?? q.rest), cell = q.name === "coffee" ? mug.fill : q.name === "croissant" ? mug.bites : frames[a.i % frames.length], at = q.at + cell * q.w * q.h;
-      let { x, y } = q, clip: [number, number] | undefined;
+      let x = q.x + push[0], y = q.y + push[1], clip: [number, number] | undefined;
       if (q.cross) {
         const t = (clock % (q.cross.secs + q.cross.wait)) / q.cross.secs;
         if (t > 1) continue;
         x = Math.round(q.cross.from + (q.cross.to - q.w - q.cross.from) * t); clip = [q.cross.to, q.cross.from];
       }
       if (q.drift) { const t = (clock / q.drift.secs) * Math.PI * 2; x += Math.round(q.drift.x * Math.sin(t)); y += Math.round(q.drift.y * Math.sin(t * 2.3)); }
-      blit(s, s.cells, at, q, x, y, 1, lit(q.id), clip, false, q.hug, away);
+      blit(s, s.cells, at, q, x, y, 1, lit(q.id), clip, false, q.hug, away, s.stage && q.drift ? s.stage.sky : -1); // loose rocks stay behind the moon and the rocket
       if (q.mirrored) blit(s, s.cells, at, q, x, y, 1, hazy, clip, true, q.hug);
     }
   }
@@ -317,17 +337,19 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       for (let j = 0; j < long; j++) { const X = Math.round(hx + j), Y = Math.round(hy - j * 0.52), a = show * (1 - j / long) ** 1.6; for (let i = 0; i <= (j < 5 + 5 * m.near ? 1 : 0); i++) if (X >= x0 && X < x1 && Y + i >= 0 && Y + i < floor) blend((Y + i) * W + X, 255, 226 + 29 * a, 255, a); }
     }
     if (air.motes) {
-      const [kind, much] = air.motes, total = Math.round((kind === "snow" ? 90 + 150 * wet : kind === "sparks" ? 54 * (1 - 0.6 * wet) : 60) * much);
+      const [kind, much] = air.motes, total = Math.round((kind === "snow" ? 90 + 150 * wet : kind === "sparks" ? 54 * (1 - 0.6 * wet) : kind === "embers" ? 150 * (showing ? Math.max(0, 1 - showing.t * 1.2) : 1) : 60) * much);
       const dot = (X: number, Y: number, r: number, g: number, b: number, a: number) => { if (X >= x0 && X < x1 && Y >= 0 && Y < floor) blend(Y * W + X, r, g, b, a); };
       for (let n = 0; n < total; n++) {
         const m = motes[n];
         m.turn += dt * (0.8 + 1.6 * m.near);
         if (kind === "snow") { m.y += dt * (0.035 + 0.07 * m.near) * (1 + 0.8 * wet); m.x += dt * (0.014 * Math.sin(m.turn) - 0.012 - 0.03 * wet); if (m.y > 1.02) { m.y = -0.02; m.x = Math.random() * 1.1; } if (m.x < -0.02) m.x += 1.04; }
         else if (kind === "bubbles") { m.y -= dt * (0.03 + 0.06 * m.near); m.x += dt * 0.012 * Math.sin(m.turn * 1.7); if (m.y < -0.03) { m.y = 1.02; m.x = Math.random(); } }
+        else if (kind === "embers") { m.x += dt * (0.012 + 0.03 * m.near); m.y += dt * (0.004 + 0.012 * m.near) * (n % 2 ? 1 : -1.6); if (m.x > 1.02 || m.y > 1.02 || m.y < -0.02) { m.x = Math.random() * 0.96; m.y = 0.68 - 0.54 * m.x + (Math.random() - 0.5) * 0.2; } }
         else { m.x += dt * 0.016 * Math.sin(m.turn * 0.7 + n); m.y += dt * 0.022 * Math.cos(m.turn * 0.53 + n * 2); m.x = (m.x + 1) % 1; m.y = Math.min(1, Math.max(0.1, m.y)); }
         const X = Math.round(x0 + m.x * w), Y = Math.round(m.y * floor);
         if (kind === "snow") { const size = m.near > 0.86 ? 3 : m.near > 0.45 ? 2 : 1; for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) if (size < 3 || (i + j) % 4 !== 0 || (i === 0 && j === 0 ? false : i + j !== 4)) dot(X + i, Y + j, 255, 255, 255, (0.5 + 0.5 * m.near) * Math.max(0.72, lum)); }
         else if (kind === "bubbles") { const size = 1 + Math.round(4.2 * m.near ** 2.4), rim = Math.round(size * 6.3) + 2; for (let i = 0; i < rim; i++) { const a = (i / rim) * 6.283; dot(Math.round(X + Math.cos(a) * size), Math.round(Y + Math.sin(a) * size), 236, 255, 255, 0.62); } if (size > 2) dot(X - 1, Y - 1, 255, 255, 255, 0.95); }
+        else if (kind === "embers") { const glow = 0.35 + 0.65 * Math.abs(Math.sin(m.turn * 1.3)), long = 1 + Math.round(3 * m.near ** 3); for (let i = 0; i <= long; i++) { const a = glow * (0.35 + 0.65 * (i / long)); dot(X + i, Y, 255, 120 + 110 * glow * m.near, 40 + 90 * glow * m.near, a); if (m.near > 0.8) dot(X + i, Y + 1, 255, 150, 60, a * 0.8); } }
         else { const glow = Math.max(0, Math.sin(m.turn * 1.1 + n)) ** 1.6; if (glow < 0.04) continue; const reach = 3 + Math.round(3 * m.near); for (let j = -reach; j <= reach; j++) for (let i = -reach; i <= reach; i++) { const q = Math.hypot(i, j) / (reach + 0.5); if (q < 1) dot(X + i, Y + j, 255, 236, 130, glow * 0.4 * (1 - q) ** 1.5); } dot(X, Y, 255, 255, 214, glow); dot(X + 1, Y, 255, 255, 190, glow * 0.9); }
       }
     }
@@ -352,8 +374,9 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
   return {
     canvas,
     get scene() { return scene; },
-    get busy() { return !!sipping || !!pouring || !!eating || !!held; },
+    get busy() { return !!sipping || !!pouring || !!eating || !!held || !!showing; },
     set(s: Scene, inAir: Air) {
+      if (showing) endShow();
       scene = s; air = inAir; columns = [0, s.width]; whole = true;
       warmth.fill(0); warmthGoal.fill(0); acting.clear(); held = null; sipping = null; pouring = null; eating = null; steam = 1; inHand = []; curtain.style.opacity = "0"; curtain.style.background = s.dark ? "#000" : "";
       if (small.width !== s.width || small.height !== s.height) { small.width = s.width; small.height = s.height; image = art.createImageData(s.width, s.height); output = new Uint32Array(image.data.buffer); clean = new Uint32Array(output.length); }
@@ -375,7 +398,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
         if (X < 0 || Y < 0 || X >= scene.width || Y >= scene.height) continue;
         for (let n = sprites.length - 1; cells && n >= 0; n--) { const q = sprites[n], i = X - q.x, j = Y - q.y; if (q.id && i >= 0 && j >= 0 && i < q.w && j < q.h && cells[q.at + q.rest[0] * q.w * q.h + j * q.w + i] !== 255) return q.id; }
         const id = map?.[Y * scene.width + X];
-        if (id && !ABOVE.has(id)) return id;
+        if (id && !ABOVE.has(id) && id !== scene.stage?.sky) return id;
       }
       return 0;
     },
@@ -410,6 +433,15 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
         eating = { reel, steps, bite, to: b + 1, start: now, done };
       });
     },
+    /** Sets the sky going; done once the wallpaper is back. */
+    perform(show: Show, now: number) { return new Promise<void>((done) => {
+      const { map, stage } = scene!, stands: number[] = [];
+      for (let i = 0; i < map!.length; i++) if (map![i] !== stage!.sky) stands.push(i);
+      solid = Uint32Array.from(stands); // the only dots that still have to be worked out here
+      showing = { ...show, begun: now, turned: null, t: 0, done }; whole = true;
+    }); },
+    /** Enough: back to the wallpaper, quickly. */
+    halt(now: number) { if (showing && showing.turned === null) showing.turned = now; },
     refill(reel: Pour, now: number) { return new Promise<void>((done) => { pouring = { reel, from: mug.fill, start: now, done }; }); },
     paint(now: number, dt: number, time: number, wet: number, clock: number) {
       const s = scene;
@@ -421,9 +453,12 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       for (let r = 1; r < 16; r++) { const gap = warmthGoal[r] - warmth[r]; if (Math.abs(gap) > 0.004) { warmth[r] += gap * (still ? 1 : 1 - Math.exp(-dt * 11)); moved.push(r); } else warmth[r] = warmthGoal[r]; }
       const near = (goal: number, v: number, speed: number) => (still || Math.abs(goal - v) < 0.004 ? goal : v + (goal - v) * (1 - Math.exp(-dt * speed)));
       steam = near(sipping || mug.fill === 0 ? 0 : 1, steam, 4);
+      if (showing) { const t = showing.sky.lost() ? null : showing.story.secondAt(now, showing.begun, showing.turned); if (t === null) endShow(); else showing.t = t; }
       fillLookups(s, time, wet, clock);
-      const mark = `${time.toFixed(3)} ${wet.toFixed(3)}`, [x0, x1] = columns;
-      if (whole || mark !== key) { for (let y = 0; y < s.height; y++) for (let i = y * s.width + x0, end = y * s.width + x1; i < end; i++) settle(s, i); whole = false; key = mark; }
+      if (showing) glare(showing);
+      const mark = `${time.toFixed(3)} ${wet.toFixed(3)}${showing ? ` ${showing.t}` : ""}`, [x0, x1] = columns;
+      if (showing && solid && !whole) { for (const i of solid) settle(s, i); key = mark; }
+      else if (whole || mark !== key) { for (let y = 0; y < s.height; y++) for (let i = y * s.width + x0, end = y * s.width + x1; i < end; i++) settle(s, i); whole = false; key = mark; }
       else { for (const i of s.live) settle(s, i); for (const r of moved) for (const i of s.parts.get(r) ?? []) settle(s, i); }
       output.set(clean);
       company(s, now, clock);
@@ -434,6 +469,12 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       if (paper !== papered) { papered = paper; curtain.parentElement!.style.setProperty("--paper", paper); }
       curtain.style.opacity = held && !held.down ? (s.dark ? "0.56" : "0.46") : "0";
       art.putImageData(image, 0, 0, x0, 0, x1 - x0, s.height);
+      if (showing) {
+        showing.sky.draw(showing.t, mixed, over, x0, x1, still);
+        art.globalCompositeOperation = "destination-over";
+        art.drawImage(showing.sky.canvas, x0, 0, x1 - x0, s.height, x0, 0, x1 - x0, s.height);
+        art.globalCompositeOperation = "source-over";
+      }
       const w = s.width * enlarge, h = s.height * enlarge;
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
       screen.imageSmoothingEnabled = false;

@@ -192,3 +192,10 @@
 .stage[data-tall="true"] .hours:not(.views) button { flex: 1; padding: 0 4px; }
 
 @media (prefers-reduced-motion: reduce) { .stage *, .stage *::after { animation: none !important; transition: none !important; } }
+
+/* ---------- while the sky puts on its show, only the way to stop it stays ---------- */
+.hours, .sound { transition: opacity 0.4s ease; }
+.versions .animate { margin-left: 8px; }
+.stage[data-showing="true"] :is(.views, .sound, .versions button:not(.animate)) { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity 0.4s ease, visibility 0s 0.4s; }
+.stage[data-tall="true"] .versions { flex-wrap: wrap; }
+.stage[data-tall="true"] .hours.versions button.animate { order: -1; flex: 1 0 100%; margin-left: 0; }

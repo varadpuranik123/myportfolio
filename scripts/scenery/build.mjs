@@ -9,7 +9,7 @@ import { deflateSync } from "node:zlib";
 import { W as WIDE, H as TALL, TIMES, png } from "./lib.mjs";
 
 /** Worlds made with the kit have one file and three pictures: name, name-table and name-middle. */
-const WORLDS = ["ocean", "sky", "forest", "north"];
+const WORLDS = ["ocean", "sky", "forest", "north", "clash"];
 async function load(name) {
   const [world, part] = name.split("-");
   if (!WORLDS.includes(world)) return import(`./${name}.mjs`);
