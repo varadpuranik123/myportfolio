@@ -12,6 +12,7 @@ import { W as WIDE, H as TALL, TIMES, png } from "./lib.mjs";
 const WORLDS = ["ocean", "sky", "forest", "north", "clash"];
 async function load(name) {
   const [world, part] = name.split("-");
+  if (world === "trip") return (await import("./trips.mjs")).load(part);
   if (!WORLDS.includes(world)) return import(`./${name}.mjs`);
   const kit = await import("./kit.mjs"), made = await import(`./${world}.mjs`);
   return part === "table" ? kit.seat(made) : part === "middle" ? kit.middle(made) : kit.wide(made);
@@ -61,6 +62,12 @@ if (!isMainThread) {
   })));
   const planes = [0, 1, 2].map((i) => raw.subarray(i * W * TALLER, (i + 1) * W * TALLER));
   const extra = scene.finish?.(...planes);
+  if (extra?.file) { // not a picture but the parts of one
+    const packed = deflateSync(extra.file, { level: 9 }), at = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../public/scenery", name + ".bin");
+    writeFileSync(at, packed);
+    console.log(`${name}: ${extra.note}, ${(packed.length / 1024).toFixed(0)} KB, ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+    process.exit();
+  }
   const [base, over, region] = planes.map((p) => p.subarray(0, W * H)), mapped = scene.regions && region.some((v) => v), data = Buffer.concat(mapped ? [base, over, region] : [base, over]);
   const out = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../public/scenery");
   mkdirSync(out, { recursive: true });

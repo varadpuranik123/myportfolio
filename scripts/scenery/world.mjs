@@ -4,7 +4,7 @@ import { WeatherPalette, Sheet, grade } from "./paint.mjs";
 import { W, H, F, CX, HZ, PEAK, MEET, FAR, bend, river, rwide, lake, terrain, wild, cast, project, seen, view, MOUNDS } from "./land.mjs";
 
 export const width = W, height = H;
-export const regions = { table: 1, above: 2, dog: 3, horses: 4, cat: 5, ducks: 6 };
+export const regions = { table: 1, above: 2, dog: 3, horses: 4, cat: 5, ducks: 6, tree: 7 };
 
 /* ---------- colours: clean, high-key, white wherever there is an excuse ---------- */
 export const basePalette = new WeatherPalette(), overPalette = new WeatherPalette();
@@ -88,7 +88,7 @@ function ground(X, z, x, y, wx, wy) {
     const yy = 2 * (HZ + bend(wx)) - wy + (noise3(wx * 0.02, wy * 0.7, 2) - 0.5) * 5, wob = wx + (noise3(wx * 0.02, wy * 0.6, 6) - 0.5) * 12;
     const breeze = noise3(X * 0.02, z * 0.012, 1), sun = Math.exp(-(((wob - PEAK) / (16 + 0.05 * Math.abs(wy - HZ))) ** 2));
     if (lake(X, z) && yy > fuji(wob)) return [pick(R.rockFar, 0.42 + 0.3 * smooth(fuji(wob), HZ, yy), x, y), breeze > 0.6 ? pickCycle(O.glint, z * 0.01 + breeze * 3, x, y) : 0];
-    return [pick(R.water, 0.86 - 0.42 * clamp((HZ - yy) / 300) + 0.16 * sun, x, y), breeze > 0.66 && noise3(wx * 0.05, wy * 0.9, 9) > 0.45 || sun > bayer(x, y) * 1.6 ? pickCycle(O.glint, z * 0.013 + breeze * 3 + fine * 0.2, x, y) : 0];
+    return [pick(R.water, 0.86 - 0.42 * clamp((HZ - yy) / 300) + 0.16 * sun + (view.near < 84 ? smooth(756, 960, wy) * (0.5 * smooth(0.5, 0.8, noise3(X * 0.35 + 3 * noise3(X * 0.1, z * 0.2, 8), z * 1.5, 3)) - 0.16 * smooth(0.5, 0.2, noise3(X * 0.12, z * 0.5, 5))) : 0), x, y), breeze > 0.66 && noise3(wx * 0.05, wy * 0.9, 9) > 0.45 || sun > bayer(x, y) * 1.6 ? pickCycle(O.glint, z * 0.013 + breeze * 3 + fine * 0.2, x, y) : 0];
   }
   const e = 0.7 + z * 0.0035, n = norm([terrain(X - e, z) - terrain(X + e, z), 2 * e, terrain(X, z - e) - terrain(X, z + e)]), lam = clamp(dot(n, SUN));
   const steep = Math.hypot(wild(X - 5, z) - wild(X + 5, z), wild(X, z - 5) - wild(X, z + 5)) / 10;
@@ -118,7 +118,7 @@ function ground(X, z, x, y, wx, wy) {
 /* ---------- the mountain and the sky ---------- */
 export const fuji = (x) => {
   const dx = Math.abs(x - PEAK) + 8 * (noise3(x * 0.022, 2, 2) - 0.5), h = 176 * Math.exp(-dx / 124) - 8;
-  return HZ + bend(x) + 6 - Math.min(h, HZ - MEET + 5 + 2 * noise3(x * 0.4, 1, 1));
+  return HZ + bend(x) + 6 - Math.min(h, HZ - MEET + 8 + 2 * noise3(x * 0.4, 1, 1));
 };
 function mountain(x, y) {
   const dx = x - PEAK, run = y - MEET, gully = ridged(dx / (15 + run * 0.52), 3, 2, 3), rough = fbm(dx * 0.045 + 8 * Math.sign(dx), run * 0.02, 4, 5);
@@ -132,7 +132,7 @@ function clouds(x, y) {
   const puff = 1 - ridged(x * 0.0072 + 3, y * 0.0135, 2, 5), n = 0.55 * fbm(x * 0.0062, y * 0.013, 5, 5) + 0.45 * puff, up = 0.55 * fbm(x * 0.0062 - 0.03, (y - 9) * 0.013, 5, 5) + 0.45 * (1 - ridged(x * 0.0072 + 2.97, (y - 9) * 0.0135, 2, 5));
   return { cover: smooth(0.62, 0.42, n / (0.35 + band * 1.1)) * smooth(0.05, 0.3, band), light: 0.66 + (up - n) * 3.4 };
 }
-function sky(x, y) {
+export function sky(x, y) {
   const gap = Math.abs(y - MEET) / 160, r = Math.hypot(x - PEAK, (y - MEET) * 1.3), glow = Math.exp(-r / 44) + 0.3 * Math.exp(-r / 96), { cover, light } = clouds(x, y);
   if (cover > bayer(x, y) * 0.92 + 0.04) return [pick(R.cloud, light + 0.3 * glow, x, y, 1.1), 0];
   if (glow * 1.1 - 0.06 > bayer(x, y)) return [pick(R.heat, 0.5 + glow * 0.6, x, y), 0];
@@ -230,6 +230,13 @@ export function settle(s) {
   for (let i = 0; i < 210; i++) { const z = 170 + 620 * Math.pow(hash1(i + 2000), 1.3), X = (hash1(i + 2300) - 0.5) * z * 1.6; if (!lake(X, z) && Math.abs(X - river(z)) > rwide(z) + 16) crown(X, z, 3.4 + 3.4 * hash1(i + 2600), i % 6 === 0 ? R.bloom : R.wood, i + 4000, 0.5); }
   // the near woods, tree by tree
   for (let i = 0; i < 1500; i++) { const z = 88 + 190 * Math.pow(hash1(i + 7000), 0.8), X = (hash1(i + 8600) - 0.5) * z * 1.75; if (fbm(X * 0.011, z * 0.011, 14, 4) > 0.6 && Math.abs(X - river(z)) > rwide(z) + 9 && terrain(X, z) < 60) crown(X, z, 2.6 + 1.6 * hash1(i + 9100), i % 23 === 0 ? R.bloom : R.wood, i + 6000, 0.5); }
+  // nearer than we ever stand: only the world above shows this much of itself, once it is over our heads
+  if (view.near < 84) {
+    const free = (X, z, tall) => Math.abs(X - river(z)) > rwide(z) + 6 && project(X, terrain(X, z), z)[1] - tall * (F / z) > 8;
+    for (let i = 0; i < 1500; i++) { const z = 40 + 62 * Math.pow(hash1(i + 17000), 0.7), X = (hash1(i + 18600) - 0.5) * z * 1.8, wood = fbm(X * 0.011, z * 0.011, 14, 4) > 0.56, r = 2.2 + 1.8 * hash1(i + 19100); if ((wood || i % 9 === 0) && free(X, z, r * 2.2)) crown(X, z, r, i % (wood ? 17 : 2) === 0 ? R.bloom : R.wood, i + 16000, 0.5); }
+    for (let z = 44; z < 104; z += 3.4) for (const k of [-1, 1]) { const j = hash3(z | 0, k, 21), X = river(z) + k * (rwide(z) + 5 + 5 * j); if (free(X, z, 8)) crown(X, z, 2.4 + 1.4 * j, R.bloom, (z | 0) + k + 40, 0.62); }
+    for (let i = 0; i < 60; i++) { const z = 48 + 50 * hash1(i + 21000), X = (hash1(i + 21600) - 0.5) * z * 1.8; if (terrain(X, z) < 14 && Math.abs(X - river(z)) > rwide(z) + 12 && free(X, z, 9)) place(X, z, (x, y, u) => house(s, x, y, u, i % 3, 3.2 + 1.6 * hash1(i + 22000), i)); }
+  }
   const [cx, cz, ch] = MOUNDS.castle, [px, pz, ph] = MOUNDS.pagoda;
   add(cz, () => { const [x, y, u] = project(cx, ch, cz); castle(s, x, y + 2 * u, u * 1.62); });
   for (let i = 0; i < 26; i++) { const a = (i / 26) * 6.283; crown(cx + Math.cos(a) * 44, cz + Math.sin(a) * 30 - 8, 6 + 3 * hash1(i), i % 3 ? R.wood : R.bloom, 5000 + i); }
@@ -253,7 +260,7 @@ export function settle(s) {
   if (wide) for (const [z, dy, t] of [[880, 6, 10], [640, 4, 11], [440, 8, 13]]) add(z, () => { const yy = HZ + (50 * F) / z + dy; for (let x = 0; x < W; x++) for (let j = -t; j <= t; j++) { const f = fbm(x * 0.006 + z, j * 0.05, z, 4); if (smooth(0.46, 0.72, f) * (1 - Math.abs(j) / t) * 0.8 > bayer(x, j + 40)) s.glaze(x, yy + bend(x) + j, O.mist.lo + ((Math.floor(x * 0.05 + f * 30) % 14) + 14) % 14); } });
   // people on the lanes, the smallest things here
   for (let i = 0; far && i < 70; i++) { const z = 150 + 330 * hash1(i + 900), X = river(z) + (hash1(i + 950) > 0.5 ? 1 : -1) * (rwide(z) + 3 + 3 * hash1(i + 990)); place(X, z, (x, y, u) => { const h = Math.max(2, 1.9 * u); for (let j = 0; j < h; j++) for (let q = 0; q < view.z; q++) s.dab(x + q, y - j, j > h * 0.66 ? R.dark : [R.red, R.white, R.tileBlue][i % 3], 0.6); }); }
-  things.sort((a, b) => b[0] - a[0]).forEach(([, f]) => f());
+  things.sort((a, b) => b[0] - a[0]).forEach(([z, f], i) => { s.begin?.(z, i); f(); });
 }
 
 /* ---------- the other world: this one, upside down ---------- */
@@ -267,7 +274,7 @@ export function hang(land, base, over, region) {
     base[k] = land.base[from * W + x]; region[k] = 2; over[k] = 0;
   }
 }
-/** Light, rings, cracks and falling water where they meet. */
+/** Light and its rings where they meet, and what falls from one world into the other. */
 export function collide(base, over, region) {
   const free = (x, y) => x >= 0 && x < W && y >= 0 && y < H;
   for (let y = MEET - 250; y < MEET + 210; y++) for (let x = PEAK - 440; x < PEAK + 440; x++) {
@@ -279,13 +286,7 @@ export function collide(base, over, region) {
     if (!strong && region[k] === 2) continue;
     over[k] = (strong ? O.ring : O.ringSoft).lo + Math.floor(fract(phase) * 16 + Math.floor(phase) * 5 + 160) % 16;
   }
-  const heart = Math.round(PEAK);
-  for (let y = -50; y <= 50; y++) for (let x = -76; x <= 76; x++) { const q = Math.hypot(x, y * 1.5) / 72, k = (MEET + y) * W + heart + x; if (1.2 - q * 1.2 > bayer(x + 96, y + 96)) { base[k] = pick(R.heat, 1.12 - q * 0.95, x + 96, y + 96); if (q < 0.5) over[k] = 0; region[k] = 0; } }
-  for (let b = 0; b < 22; b++) {
-    let x = PEAK, y = MEET, a = (b / 22) * 6.283 + 0.2;
-    const len = 34 + 120 * hash1(b + 40);
-    for (let i = 0; i < len; i++) { a += (hash1(b * 200 + i) - 0.5) * 1.15; x += Math.cos(a) * 1.9; y += Math.sin(a) * 1.1; for (let w = 0; w < (i < 40 ? 2 : 1); w++) if (free(x + w | 0, y | 0)) over[(y | 0) * W + (x + w | 0)] = O.bolt.lo + ((i + b * 5) % 20); }
-  }
+  for (let y = -50; y <= 50; y++) for (let x = -76; x <= 76; x++) { const q = Math.hypot(x, y * 1.5) / 72, k = (MEET + y) * W + PEAK + x; if (1.2 - q * 1.2 > bayer(x + 96, y + 96)) { base[k] = pick(R.heat, 1.12 - q * 0.95, x + 96, y + 96); if (q < 0.5) over[k] = 0; region[k] = 0; } }
   // rivers of the world above, pouring into the lake below
   for (const [cx, w, land] of [[418, 9, 474], [884, 13, 470], [1010, 6, 476], [300, 5, 486]]) {
     let top = 0;
@@ -295,9 +296,10 @@ export function collide(base, over, region) {
   }
 }
 /** The whole view without the near hill, ready to stand behind things. */
-export function backdrop(base, over, region) {
+export function backdrop(base, over, region, split) {
   const land = { base: Uint8Array.from(base), over: Uint8Array.from(over), map: Uint8Array.from(region) }, s = new Sheet(W, H, land.base, land.over, land.map);
   s.tag = 1;
+  split?.(s);
   settle(s);
   for (let k = 0; k < W * H; k++) if (land.map[k]) { base[k] = land.base[k]; over[k] = land.over[k]; }
   region.fill(0);
@@ -306,4 +308,5 @@ export function backdrop(base, over, region) {
   // our own mountain and hills stand in front of the world above
   for (let y = MEET - 2; y < H; y++) for (let x = 0; x < W; x++) { const k = y * W + x; if (land.map[k]) { base[k] = clear.b[k]; over[k] = clear.o[k]; region[k] = 0; } }
   collide(base, over, region);
+  return land;
 }

@@ -1,6 +1,7 @@
 // Islands in the sky. A city on a floating mountain, its rivers falling into the clouds,
 // and the table on the edge of the next island over.
-import { FREE, R, W, clamp, mix, smooth, fract, hash1, hash3, noise3, fbm, ridged, bayer, pick, mixRgb, hex, dye, pulse, ground as land, shade, lights, cat, dog, beasts, overPalette as V, finer } from "./kit.mjs";
+import { vista } from "./vista.mjs";
+import { Brush, FREE, R, W, clamp, mix, smooth, fract, hash1, hash3, noise3, fbm, ridged, bayer, pick, mixRgb, hex, dye, pulse, ground as land, shade, lights, cat, dog, beasts, overPalette as V, finer } from "./kit.mjs";
 
 /* ---------- colours ---------- */
 const SKY = dye(FREE.air, {
@@ -25,31 +26,32 @@ const L = {
 };
 const SOL = [1050, 176];
 
-/* ---------- air ---------- */
-/** One bank of cloud, piled up from round puffs, the nearest in front. Null where there is none. */
-function bank(x, y, base, tall, grow, seed) {
-  const g = grow * 0.3, rise = (u) => base - tall * (0.24 + 1.1 * smooth(0.3, 0.72, fbm(u / grow * 0.62 + seed, seed, 1, 3))), cx = Math.floor(x / g), cy = Math.floor(y / g);
-  let best = null, order = -1e9;
-  for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
-    const k = hash3(cx + i, cy + j, seed), px = (cx + i + 0.5 + 0.8 * (k - 0.5)) * g, py = (cy + j + 0.5 + 0.8 * (hash3(cx + i, cy + j, seed + 1) - 0.5)) * g, r = g * (0.72 + 0.72 * hash3(cx + i, cy + j, seed + 2)), top = rise(px);
-    if (py < top) continue;
-    // puffs shrink towards the crown of the cloud
-    const size = r * (0.42 + 0.58 * smooth(0, g * 2.2, py - top)), u = (x - px) / size, v = (y - py) / size, q = u * u + v * v;
-    if (q < 1 && py + 0.3 * size > order) { order = py + 0.3 * size; best = [u, v, Math.sqrt(1 - q), y - top]; }
-  }
-  return best;
+/* ---------- an ocean of cloud ---------- */
+/** Round heads of cloud, packed together: how far one bulges here, from 0 to 1. */
+function heads(X, z, g, seed) {
+  const a = Math.floor(X / g), c = Math.floor(z / g);
+  let best = 0;
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const k = hash3(a + i, c + j, seed), dx = X - (a + i + 0.5 + (k - 0.5) * 0.8) * g, dz = z - (c + j + 0.5 + (hash3(a + i, c + j, seed + 1) - 0.5) * 0.8) * g, q = 1 - (dx * dx + dz * dz) / (g * g * (0.3 + 0.55 * k)); if (q > best) best = q; }
+  return Math.sqrt(best);
 }
+const parts = (X, z) => { const far = smooth(3000, 16000, z), tall = smooth(0.47, 0.72, fbm(X * 0.00026 + 9, z * 0.00022 + 4, 7, 4)); return [far, tall, heads(X, z, 1500, 4), heads(X + 90, z, 700, 11), heads(X, z, 300, 17), heads(X, z, 128, 23)]; };
+export function height(X, z) {
+  const [far, tall, a, b, c, d] = parts(X, z);
+  return -330 + 380 * fbm(X * 0.0004 + 5, z * 0.0004, 3, 3) + (900 + 1500 * far) * tall * (0.35 + 0.65 * a) + (250 + 260 * tall) * b + (120 + 110 * tall) * c + (46 + 34 * tall) * d;
+}
+const V3 = vista({ eye: 1150, hz: 452, height, top: 3400, z0: 900, z1: 52000, sun: [0.6, 0.6, -0.34] });
 export function field(wx, wy, x, y) {
-  const sx = wx - SOL[0], sy = wy - SOL[1], sr = Math.hypot(sx, sy);
-  // the sea of cloud, bank before bank
-  for (const [base, tall, grow, seed, pale] of [[880, 190, 330, 31, 0], [800, 200, 270, 23, 0.12], [720, 190, 210, 17, 0.24], [650, 150, 150, 11, 0.38], [606, 100, 100, 7, 0.52]]) {
-    const wisp = fbm(wx * 0.05 + seed, wy * 0.05, seed, 3 + finer()) - 0.5, hit = bank(wx + 9 * wisp, wy + 12 * wisp, base, tall, grow, seed);
-    if (hit) { const [u, v, n, deep] = hit, lit = 0.5 + 0.34 * u - 0.42 * v + 0.12 * n - deep / 520 + 0.34 * wisp; return [pick(CLOUD, clamp(mix(lit, 0.84, pale * 0.8) + 0.12 * Math.exp(-sr / 420), 0.1, 1), x, y), 0]; }
+  const sx = wx - SOL[0], sy = wy - SOL[1], sr = Math.hypot(sx, sy), z = V3.cast(wx, wy), g = bayer(x, y);
+  if (z > 0) {
+    const X = ((wx - V3.cx) * z) / V3.F, { h, sun, dim, n } = V3.light(X, z), [, , a, q, c, d] = parts(X, z), haze = 1 - Math.exp(-Math.max(0, z - 3000) / 17000), deep = smooth(420, -200, h), wisp = fbm(wx * 0.06, wy * 0.06, 3, 3 + finer()) - 0.5;
+    // blue in the folds between the heads, white where the sun is on them
+    const v = 0.02 + 0.6 * sun * (1 - 0.5 * dim) + 0.16 * n[1] + 0.16 * (q - 0.5) + 0.16 * (c - 0.5) + 0.12 * (d - 0.5) + 0.1 * a - 0.22 * deep + 0.14 * wisp + 0.1 * Math.exp(-sr / 380);
+    return haze > 0.42 + 0.6 * g ? [pick(SKY, 0.86 + 0.14 * (v - 0.6), x, y), 0] : [pick(CLOUD, clamp(mix(v, 0.7, 0.5 * haze), 0.03, 1), x, y), 0];
   }
-  const glow = sr < 46 ? 1 : 0.62 * Math.exp(-(sr - 46) / 70) + 0.3 * Math.exp(-(sr - 46) / 260), high = fbm(wx * 0.0045 + 3, wy * 0.016, 4, 5 + finer()), streak = smooth(0.52, 0.72, high) * smooth(20, 160, wy + 60) * 0.55;
-  const k = hash3(Math.floor(wx), Math.floor(wy), 5);
-  if (sr < 46) return [pick(CLOUD, 1, x, y), 0];
-  return [pick(SKY, clamp(0.06 + 0.78 * smooth(-60, 640, wy) + 0.5 * glow + 0.4 * streak), x, y), k > 0.9965 && wy < 480 ? L.star.lo + Math.floor(k * 9999) % 8 : 0];
+  const glow = sr < 52 ? 1 : 0.62 * Math.exp(-(sr - 52) / 76) + 0.3 * Math.exp(-(sr - 52) / 280), high = fbm(wx * 0.0034 + 3, wy * 0.017 + 0.0011 * wx, 4, 6 + finer()), streak = smooth(0.5, 0.74, high) * smooth(10, 130, wy + 60) * 0.7, k = hash3(Math.floor(wx), Math.floor(wy), 5);
+  if (sr < 52) return [pick(CLOUD, 1, x, y), 0];
+  if (streak * 0.8 > g) return [pick(CLOUD, 0.74 + 0.3 * (high - 0.5), x, y), 0];
+  return [pick(SKY, clamp(0.02 + 0.84 * smooth(-90, 470, wy) + 0.5 * glow), x, y), k > 0.9965 ? L.star.lo + Math.floor(k * 9999) % 8 : 0];
 }
 
 /* ---------- islands ---------- */
@@ -86,11 +88,8 @@ function tower(b, x, y, w, h, tip, i, ramp = ROOF) {
     return win ? [LAMP, 0.7] : [R.white, 0.72 - 0.36 * u - (up > h - 3 ? 0.16 : 0) - 0.05 * hash3(a | 0, c | 0, 2)];
   });
 }
-export function behind(b) {
-  // a rainbow standing in the spray
-  b.glaze(0, 60, 1100, 700, (x, y, X, Y) => { const q = Math.hypot(x - 560, (y - 640) * 0.98), i = Math.floor((512 - q) / 6.5); return i >= 0 && i < 6 && bayer(X, Y) < 0.95 ? L.bow.lo + i : null; });
-  // small ones, a long way off
-  for (const [x, y, w, d, s] of [[1352, 292, 74, 78, 61], [1216, 398, 46, 54, 67], [160, 150, 62, 60, 71], [1476, 156, 40, 40, 77], [842, 96, 44, 46, 83], [64, 452, 84, 96, 88]]) { const t = island(b, x, y, w, d, s, { pale: 0.5, grass: FAR }); wood(b, t, x - w * 0.7, x + w * 0.7, 9, w * 0.13, s * 7, 0.5); falls(b, x + w * 0.3, t(x + w * 0.3) + 4, w * 0.05, d * 2.6, s); if (s % 2) tower(b, x - w * 0.2, t(x - w * 0.2) + 2, w * 0.09, w * 0.42, w * 0.3, s); }
+/** The palace and its mountain. */
+function great(b) {
   // the great one: a mountain cut off at the roots
   const MX = 500, MY = 410, MW = 392, top = island(b, MX, MY, MW, 352, 5, { hill: 0.12 });
   for (const [x, w, h, s] of [[330, 11, 420, 3], [520, 17, 470, 5], [690, 9, 360, 7], [214, 7, 300, 9]]) falls(b, x, top(x) + 6, w, h, s);
@@ -98,18 +97,41 @@ export function behind(b) {
   const steps = [[0, 330, 0], [6, 262, 54], [12, 198, 104], [18, 138, 150], [22, 84, 192]], floor = (i) => { const [dx, , up] = steps[i]; return [MX + dx, MY - 40 - up]; };
   steps.forEach(([, w], i) => {
     const [cx, cy] = floor(i);
-    if (i) b.fill(cx - w - 6, cy - 14, cx + w + 6, cy + 66, (x, y) => { const u = (x - cx) / w, arc = Math.sqrt(Math.max(0, 1 - u * u)) * 11, c0 = cy + arc; if (Math.abs(u) > 1) return null; if (y > cy - arc && y < c0) return [GRASS, 0.74 + 0.16 * (noise3(x * 0.2, y * 0.4, i) - 0.5)]; const t = (y - c0) / 50; if (t < 0 || t > 1) return null; const bay = Math.abs(fract(x / 15) - 0.5); return t < 0.1 ? [R.white, 0.86 - 0.3 * u] : bay < 0.27 && t > 0.3 + bay * 0.8 ? [ROCK, 0.24 + 0.2 * (1 - t)] : [R.white, 0.62 - 0.32 * u - 0.16 * t + (bay > 0.47 ? 0.14 : 0)]; });
-    const n = [26, 20, 15, 9, 0][i];
-    for (let k = 0; k < n; k++) { const x = cx - w * 0.94 + w * 1.88 * ((k + 0.5 + 0.6 * (hash1(i * 40 + k) - 0.5)) / n), u = (x - cx) / w, y = (i ? cy + Math.sqrt(1 - u * u) * 9 : top(x) + 4); if (k % 4 === 1) { b.crown(x, y - 13, 12, 11, k % 8 === 1 ? BLOOM : R.wood, i * 30 + k, { size: 1.8, tone: 0.56, density: 1.6 }); continue; } tower(b, x, y, 5 + 5 * hash1(i * 40 + k + 9), 16 + 32 * hash1(i * 40 + k + 19) + i * 3, 15 + 15 * hash1(i * 40 + k + 29), i * 40 + k, k % 5 === 0 ? BLOOM : ROOF); }
+    if (i) b.fill(cx - w - 6, cy - 14, cx + w + 6, cy + 66, (x, y) => { const u = (x - cx) / w, arc = Math.sqrt(Math.max(0, 1 - u * u)) * 11, c0 = cy + arc; if (Math.abs(u) > 1) return null; if (y > cy - arc && y < c0) return [GRASS, 0.74 + 0.16 * (noise3(x * 0.2, y * 0.4, i) - 0.5)]; const t = (y - c0) / 50; if (t < 0 || t > 1) return null; const bay = Math.abs(fract(x / 9) - 0.5); return t < 0.1 ? [R.white, 0.86 - 0.3 * u] : bay < 0.27 && t > 0.3 + bay * 0.8 ? [ROCK, 0.24 + 0.2 * (1 - t)] : [R.white, 0.62 - 0.32 * u - 0.16 * t + (bay > 0.47 ? 0.14 : 0)]; });
+    const n = [74, 60, 44, 28, 0][i];
+    for (let k = 0; k < n; k++) { const x = cx - w * 0.94 + w * 1.88 * ((k + 0.5 + 0.6 * (hash1(i * 40 + k) - 0.5)) / n), u = (x - cx) / w, y = (i ? cy + Math.sqrt(1 - u * u) * 9 : top(x) + 4); if (k % 4 === 1) { b.crown(x, y - 7, 7, 7, k % 8 === 1 ? BLOOM : R.wood, i * 30 + k, { size: 1.8, tone: 0.56, density: 1.6 }); continue; } tower(b, x, y + 5 * hash1(k + i * 9), 2.4 + 3.4 * hash1(i * 90 + k + 9), 9 + 36 * hash1(i * 90 + k + 19) ** 2.2 + i * 2, 6 + 13 * hash1(i * 90 + k + 29), i * 90 + k, k % 5 === 0 ? BLOOM : ROOF); }
   });
   const [px, py] = floor(4);
   for (const [dx, w, h, t] of [[-58, 11, 74, 44], [58, 11, 74, 44], [-34, 13, 110, 56], [34, 13, 110, 56], [0, 22, 128, 84]]) tower(b, px + dx, py + 8, w, h, t, dx + 90);
   b.fill(px - 64, py - 46, px + 64, py + 9, (x, y) => (Math.abs(x - px) < 12 && y > py - 24 + Math.abs(x - px) ? [LAMP, 0.8] : [R.white, 0.74 - 0.004 * (x - px) - (Math.abs(fract(x / 12) - 0.5) > 0.4 ? 0.12 : 0)]));
   for (const x of [px - 58, px + 58, px]) b.fill(x, py - (x === px ? 236 : 128), x + 24, py - (x === px ? 214 : 112), (a, c) => { const t = (a - x) / 24; return t < 0.07 ? [R.oak, 0.4] : Math.abs(c - (py - (x === px ? 225 : 120)) - 2.4 * Math.sin(t * 6)) < 8 * (1 - t * 0.5) ? [BLOOM, 0.4 + 0.2 * Math.sin(t * 6)] : null; });
-  // a bridge of planks to the next island, and that island
-  const near = island(b, 1000, 520, 128, 150, 13, { hill: 0.1 });
-  wood(b, near, 890, 1110, 22, 17, 400); falls(b, 1050, near(1050) + 5, 8, 300, 15);
-  tower(b, 962, near(962) + 4, 11, 52, 30, 5); tower(b, 988, near(988) + 4, 8, 34, 24, 8, BLOOM);
+}
+/** The same brush, but everything it paints is k times as large and ends up at (x, y) instead of (u, v). */
+const from = (b, x, y, k, u, v) => new Brush(b.s, { x: u - (x - b.ox) / k, y: v - (y - b.oy) / k, z: k * b.z });
+/** One of the many: a field, a wood, a few houses, and water going over the side. */
+function isle(b, x, y, w, seed, pale) {
+  const deep = w * (0.8 + 0.7 * hash1(seed + 1)), t = island(b, x, y, w, deep, seed, { pale, grass: pale > 0.3 ? FAR : GRASS, hill: 0.06 + 0.12 * hash1(seed + 2) }), n = Math.round(6 + w * 0.16);
+  if (w > 9) wood(b, t, x - w * 0.8, x + w * 0.8, n, Math.max(1.6, w * 0.075), seed * 7, pale);
+  for (let i = 0; i < w * 0.1; i++) { const u = (hash1(seed * 3 + i) - 0.5) * 1.3, c = hash1(seed * 5 + i); tower(b, x + u * w, t(x + u * w) + 1, Math.max(0.9, w * (0.018 + 0.02 * c)), w * (0.1 + 0.24 * c * (1 - Math.abs(u))), w * 0.09, seed + i, i % 4 ? ROOF : BLOOM); }
+  if (hash1(seed + 3) > 0.35) { const u = 0.7 * (hash1(seed + 4) - 0.5) * 2, X = x + u * w; falls(b, X, t(X) + 2, Math.max(0.8, w * 0.03), Math.min(330, w * (1.8 + 2 * hash1(seed + 5))), seed); }
+}
+export function behind(b) {
+  // a rainbow, standing in the spray of all that water
+  b.glaze(0, 0, W, 700, (x, y, X, Y) => { const q = Math.hypot(x - 700, (y - 820) * 0.98), i = Math.floor((742 - q) / 8); return i >= 0 && i < 6 && bayer(X, Y) < 0.9 * smooth(640, 420, y) ? L.bow.lo + i : null; });
+  const things = [], add = (z, f) => things.push([z, f]);
+  // islands all the way to the horizon, small with distance
+  for (let i = 0; i < 74; i++) {
+    const z = 5200 + 30000 * hash1(i + 900) ** 1.5, X = (hash1(i + 1000) - 0.5) * z * 1.7, h = 700 + (0.5 + hash1(i + 1100)) * 1900 + 0.05 * z, [x, y, u] = V3.project(X, h, z), w = (110 + 420 * hash1(i + 1200) ** 2.4) * u;
+    if (w < 3.2 || y < 26 || (Math.abs(x - 470) < 320 && z < 14000) || (x > 1300 && y > 330 && z < 12000)) continue;
+    add(z, () => isle(b, x, y, w, i + 61, clamp(0.12 + (z - 5000) / 24000, 0, 0.62)));
+  }
+  add(7200, () => great(from(b, 470, 366, 0.66, 500, 410)));
+  // its neighbours, near enough to walk to
+  add(7000, () => isle(b, 830, 420, 70, 205, 0.1)); add(7100, () => isle(b, 118, 432, 78, 219, 0.1));
+  add(5000, () => isle(b, 1000, 520, 96, 233, 0)); add(4600, () => isle(b, 250, 676, 60, 247, 0)); add(4800, () => isle(b, 690, 640, 46, 251, 0));
+  things.sort((p, q) => q[0] - p[0]).forEach(([, f]) => f());
+  // birds, in long lines
+  for (const [cx, cy, n, d] of [[760, 214, 15, 7], [1180, 420, 11, 5], [330, 560, 13, 6]]) for (let i = 0; i < n; i++) { const k = i - (n >> 1), x = cx + k * d, y = cy + Math.abs(k) * d * 0.42; b.poly([[x - 2.4, y - 1.4], [x, y], [x + 2.4, y - 1.6], [x, y + 0.9]], R.white, 0.98); }
 }
 
 /* ---------- the edge we are on ---------- */
@@ -175,6 +197,18 @@ function airship(b, x, y, k, i) {
   for (let j = 0; j < 4; j++) b.disc(x + (-9.5 + j * 6) * k, y + 21.4 * k, 1.7 * k, 1.7 * k, () => [LAMP, 0.9]);
   b.fill(x + 15 * k, y + 15 * k, x + 17 * k, y + 29 * k, (_, c) => (Math.abs((c - y) / k - 22) < [7, 4, 1.5, 4][i] ? [R.dark, 0.6] : null));
 }
+const AIR = { x: 1216, y: 214 };
+/** Down and past us, near enough to hear the ropes; round behind the world, and in again from a long way off. */
+function flight() {
+  const fps = 24, path = [], a = 5, c = 6.4;
+  for (let f = 0; f < (a + c) * fps; f++) {
+    const t = f / fps, prop = Math.floor(t * 14) % 4;
+    if (t < a) { const k = (t / a) ** 1.7; path.push([prop, -2050 * k, 330 * Math.sin(k * 2.2) - 60 * k, 1 + 1.9 * k]); }
+    else { const k = 1 - (1 - (t - a) / c) ** 2.2, far = 1 - k; path.push([prop, 520 * far, -130 * far + 60 * Math.sin(far * 3.1), 1 - 0.86 * far ** 0.8]); }
+  }
+  return { fps, path: path.map(([i, x, y, k]) => [i, Math.round(x), Math.round(y), Math.round(k * 1000) / 1000]) };
+}
+export const also = () => ({ trips: { airship: flight() } });
 export const crew = [
   // the sails of the mill
   { name: "sails", x: MILL[0], y: MILL[1], box: [172, 172, 172, 172], n: 8, play: { rest: [0, 1, 2, 3, 4, 5, 6, 7], fps: 7 }, draw(b, i) {
@@ -182,10 +216,11 @@ export const crew = [
     b.disc(cx, cy, 168, 168, (u, v) => { const x = u * 168, y = v * 168; for (let k = 0; k < 4; k++) { const a = a0 + k * Math.PI / 2 + 0.3, p = x * Math.cos(a) + y * Math.sin(a), q = y * Math.cos(a) - x * Math.sin(a); if (p < 0) continue; if (Math.abs(q) < 2.2) return [R.oak, 0.6]; if (p > 34 && p < 164 && q > 0 && q < 27) { const bar = Math.abs(fract(p / 13) - 0.5) > 0.43 || q > 24.6 || Math.abs(q - 13) < 0.9; return bar ? [R.oak, 0.5] : [R.white, 0.9 - 0.1 * (q / 27) - (k & 1 ? 0.08 : 0)]; } } return Math.hypot(x, y) < 9 ? [R.gold, 0.7 - 0.3 * (u + v) * 10] : null; });
   } },
   steed("horse-1", 938, 786, 1.9, R.white), steed("horse-2", 862, 776, 1.4, R.white),
-  lamb(640, 706, 1.7, 1), lamb(566, 760, 2.1, 2), lamb(604, 640, 1.2, 3),
+  lamb(560, 780, 1.5, 1), lamb(440, 806, 1.9, 2), lamb(640, 826, 1.2, 3),
   dog(), cat(),
-  { name: "airship", far: true, x: 100, y: 100, box: [84, 36, 90, 56], n: 4, play: { rest: [0, 1, 2, 3], fps: 9 }, cross: { from: W, to: 0, secs: 74, wait: 4 }, draw: (b, i) => airship(b, 100, 100, 1.8, i) },
-  ...[[1130, 300, 20, 0, 41], [800, 214, 12, 1, 53], [300, 560, 16, 2, 37]].map(([x, y, r, c, secs], n) => ({ name: `balloon-${n}`, far: true, x, y, box: [r + 3, r + 3, r + 3, r * 2.2], n: 1, play: { rest: [0], fps: 1 }, drift: { x: 24, y: 8, secs }, draw(b) {
+  // the airship: it makes a trip for anyone who asks
+  { name: "airship", id: 7, far: true, ...AIR, box: [104, 44, 112, 70], n: 4, play: { rest: [0, 1, 2, 3], fps: 9 }, drift: { x: 9, y: 5, secs: 21 }, draw: (b, i) => airship(b, AIR.x, AIR.y, 2.2, i) },
+  ...[[1120, 372, 13, 0, 41], [868, 244, 8, 1, 53], [96, 560, 15, 2, 37], [606, 520, 6, 0, 47], [1290, 470, 7, 1, 33]].map(([x, y, r, c, secs], n) => ({ name: `balloon-${n}`, far: true, x, y, box: [r + 3, r + 3, r + 3, r * 2.2], n: 1, play: { rest: [0], fps: 1 }, drift: { x: 24, y: 8, secs }, draw(b) {
     const A = [BLOOM, R.gold, ROOF][c];
     b.fill(x - r, y - r, x + r, y + r * 1.36, (a, d) => { const v = d - y, hw = v < 0 ? Math.sqrt(Math.max(0, r * r - v * v)) : r * Math.cos((v / (r * 1.35)) * 1.36), u = (a - x) / (hw || 1); return Math.abs(u) > 1 ? null : [Math.floor((Math.asin(clamp(u, -1, 1)) / Math.PI + 0.5) * 7) % 2 ? A : R.white, 0.84 - 0.4 * u - 0.16 * (v / r)]; });
     for (const k of [-1, 1]) b.branch(x + k * r * 0.2, y + r * 1.35, 0.5, x + k * r * 0.16, y + r * 1.75, 0.5, R.oak, 1);

@@ -9,7 +9,8 @@ const box = (f, x, lo, hi) => [f(-x, hi), f(x, hi), f(x, lo), f(-x, lo)];
 /** Top left, top right, bottom right, bottom left. */
 export const FACES = {
   work: box(leaning("laptop", 0.16, 1.46, -0.06), 2.2, 0.16, 2.98),
-  about: box(flat("notebook", 0.2), 1.98, -1.3, 1.3),
+  about: box(flat("notebook", 0.466), 1.13, -1.61, 1.61),
+  spread: box(flat("spread", 0.2), 1.98, -1.3, 1.3),
   play: box(flat("console", 0.43), LCD.w, LCD.z - LCD.h, LCD.z + LCD.h),
   hello: box(leaning("postcard", 0, 0, -0.035), 1.6, 0, 2.2),
 };

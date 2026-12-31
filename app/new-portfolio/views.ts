@@ -16,6 +16,8 @@ type Scenery = {
   tune?: Tune;
   /** Another version of a scenery, reached from that one. */
   of?: View;
+  /** Built, but not shown for now: whoever asks for it gets this one instead. */
+  off?: View;
 };
 const scenes = (world: string) => ({ valley: world, table: `${world}-table`, middle: `${world}-middle` });
 
@@ -42,12 +44,12 @@ export const VIEWS: Record<View, Scenery> = {
     air: { valley: { rain: 0, petals: 0, floor: 864, motes: ["snow", 1] }, table: { rain: 0, petals: 0, floor: 864, motes: ["snow", 0.6] } },
   },
   space: {
-    name: "Space", icon: "rocket", scenes: scenes("space"), timeless: true,
+    name: "Space", icon: "rocket", off: "clash", scenes: scenes("space"), timeless: true,
     air: { valley: { rain: 0, petals: 0, floor: 864, meteors: 1 }, table: { rain: 0, petals: 0, floor: 864 } },
   },
   clash: {
-    name: "Collision", icon: "spark", scenes: scenes("clash"), timeless: true, of: "space",
+    name: "Space", icon: "rocket", scenes: scenes("clash"), timeless: true, of: "space",
     air: { valley: { rain: 0, petals: 0, floor: 864, motes: ["embers", 1] }, table: { rain: 0, petals: 0, floor: 440, motes: ["embers", 0.4] } },
   },
 };
-export const viewInAddress = (): View => { const v = new URLSearchParams(location.search).get("view"); return v && Object.hasOwn(VIEWS, v) ? (v as View) : "valley"; };
+export const viewInAddress = (): View => { const v = new URLSearchParams(location.search).get("view"); if (!v || !Object.hasOwn(VIEWS, v)) return "valley"; return VIEWS[v as View].off ?? (v as View); };

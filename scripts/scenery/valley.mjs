@@ -10,6 +10,9 @@ export { width, height, basePalette, overPalette, regions } from "./world.mjs";
 const front = (x) => 930 - 228 * smooth(520, 1120, x) + 8 * Math.sin(x * 0.011) + 5 * noise3(x * 0.03, 5, 5);
 /** The near hill sits a little higher, so wide windows never cut off the animals. */
 const LIFT = 44;
+/** The number of everything on the near hill that is nothing in particular. */
+const NEAR_BY = 14;
+const ofTree = (x, y) => Math.abs(x - 1424) < 80 && y < 834 - LIFT;
 const POND = { x: 872, y: 838, rx: 104, ry: 17 };
 
 /** The near hill, at any distance: the closer, the more there is to every blade. */
@@ -114,12 +117,23 @@ export function pixel(x, y) {
 export function finish(base, over, region) {
   const table = [];
   for (let k = 0; k < W * H; k++) if (region[k] === 100) { table.push([k, base[k]]); region[k] = 1; }
+
   backdrop(base, over, region);
-  const s = new Sheet(W, H, base, over, region);
+  const s = new Sheet(W, H, base, over, region), before = new Uint8Array(W * H);
+  s.tag = NEAR_BY;
   hill(s);
+  // the tree can move, so what is behind it has to be known
+  before.set(base);
+  s.tag = regions.tree;
   cherry(s);
+  for (let k = W * 772; k < W * H; k++) if (region[k] === regions.tree && !ofTree(k % W, Math.floor(k / W))) region[k] = NEAR_BY; // petals in the grass stay where they are
   for (const [k, c] of table) { base[k] = c; over[k] = 0; region[k] = regions.table; }
   for (const name of ["mug", "cup2"]) { const [cx, cy] = spot([SPOT[name].x, 1.1, SPOT[name].z], WIDE); for (let j = 0; j < 40; j++) for (let i = -2; i <= 2; i++) if (noise3((i + 9) * 0.6, j * 0.13, cx) > 0.42 + 0.3 * (j / 40)) over[Math.round(cy - 3 - j) * W + Math.round(cx + i + 2 * Math.sin(j * 0.2))] = O.steam.lo + (((j >> 1) + 20) % 12); }
   const sprites = company().map((q) => (q.cross || q.drift ? q : { ...q, y: q.y - LIFT }));
-  return { sprites, white: R.white.lo + R.white.n - 1, mirror: { meet: MEET, peak: PEAK, curve: 0.00011, bend: 0.00006 } };
+  let x0 = W, x1 = 0, y0 = H, y1 = 0;
+  for (let k = 0; k < W * H; k++) if (region[k] === regions.tree) { const x = k % W, y = (k / W) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const tw = x1 - x0 + 1, th = y1 - y0 + 1, back = new Uint8Array(tw * th).fill(255);
+  for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) { const k = (y0 + y) * W + x0 + x; if (region[k] === regions.tree) back[y * tw + x] = before[k]; }
+  sprites.push({ name: "behind-tree", id: 0, x: x0, y: y0, w: tw, h: th, n: 1, fps: 1, rest: [0], data: back });
+  return { still: NEAR_BY, tree: { id: regions.tree, root: [1424, 822 - LIFT], petals: { lo: R.bloom.lo, n: R.bloom.n }, ground: Array.from({ length: W / 16 }, (_, i) => Math.round(front(i * 16) - LIFT)) }, stage: { kind: "valley", sky: [0, regions.above], meet: MEET, peak: PEAK, curve: 0.00011, heat: [R.heat.lo, R.heat.n], soil: [R.soil.lo, R.soil.n], cloud: [R.cloud.lo, R.cloud.n], rock: [R.rockFar.lo, R.rockFar.n], stone: [R.rock.lo, R.rock.n] }, sprites, white: R.white.lo + R.white.n - 1, mirror: { meet: MEET, peak: PEAK, curve: 0.00011, bend: 0.00006 } };
 }

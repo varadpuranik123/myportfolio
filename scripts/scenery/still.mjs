@@ -12,7 +12,7 @@ const turn = (x, z, a) => [x * Math.cos(a) - z * Math.sin(a), x * Math.sin(a) + 
 
 export const TABLE = { x: 0.9, z: 14.9, r: 8.8, hem: 5.8, floor: 6.7 };
 export const SPOT = {
-  laptop: { x: -4.1, z: 15.7, a: -0.2 }, notebook: { x: 0.5, z: 11.4, a: 0.08 }, console: { x: 4.6, z: 11.3, a: -0.28 }, postcard: { x: 3.0, z: 16.3, a: -0.16 }, stand: { x: 3.0, z: 16.3, a: -0.16 },
+  laptop: { x: -4.1, z: 15.7, a: -0.2 }, notebook: { x: 0.35, z: 11.5, a: 0.12 }, spread: { x: 0.35, z: 11.5, a: 0.12 }, console: { x: 4.6, z: 11.3, a: -0.28 }, postcard: { x: 3.0, z: 16.3, a: -0.16 }, stand: { x: 3.0, z: 16.3, a: -0.16 },
   mug: { x: -3.7, z: 10.9 }, dish: { x: -3.7, z: 10.9 }, pot: { x: -0.2, z: 18.4 }, plate: { x: 6.9, z: 14.7 }, croissant: { x: 6.9, z: 14.7 }, croissant1: { x: 6.9, z: 14.7 }, croissant2: { x: 6.9, z: 14.7 }, croissant3: { x: 6.9, z: 14.7 }, jar: { x: 5.2, z: 19.9 }, cup2: { x: 7.2, z: 18.2 },
   chairL: { x: -12.4, z: 14.9, a: 0 }, chairR: { x: 14.2, z: 14.9, a: Math.PI },
 };
@@ -103,11 +103,22 @@ export function laptop(x, y, z) {
   const lid = box(x, u - 1.55, w, 2.35, 1.55, 0.06, 0.055);
   return near(hit, [lid, w < 0 && Math.abs(x) < 2.27 && u > 0.1 && u < 3.03 ? "screen" : "shell", x, u, w]);
 }
+/** The notebook as it lies there: closed, its pen in two loops along the edge. The cover's picture is laid onto it by the page. */
 export function notebook(x, y, z) {
+  let hit = [box(x, y - 0.05, z, 1.14, 0.05, 1.62, 0.04), "cover", x, z, 0];
+  hit = near(hit, [box(x, y - 0.24, z, 1.08, 0.16, 1.54, 0.02), "leaves", y, z, x]);
+  hit = near(hit, [Math.min(box(x, y - 0.42, z, 1.14, 0.045, 1.62, 0.04), box(x + 1.09, y - 0.235, z, 0.05, 0.23, 1.62, 0.04)), "cover", x, z, 0]);
+  for (const at of [-0.62, 0.62]) hit = near(hit, [box(x - 1.25, y - 0.2, z - at, 0.13, 0.13, 0.13, 0.06), "cover", x, z, 0]);
+  return near(hit, [rod(x, y, z, [1.27, 0.21, -1.18], [1.27, 0.21, 1.18], 0.085), "pen", x, z, y]);
+}
+/** And open, the way it is once it has been opened in your hands. */
+function spread(x, y, z) {
   const side = Math.abs(x), swell = 0.1 + 0.13 * Math.sin(clamp(side / 2.1) * 2.6);
   let hit = [box(x, y - 0.05, z, 2.28, 0.05, 1.62, 0.04), "cover", x, z, 0];
   hit = near(hit, [Math.max(side - 2.12, Math.abs(z) - 1.5, y - 0.08 - swell, -y) * 0.8, "page", x, z, y]);
-  return near(hit, [rod(x, y, z, [1.0, 0.36, -1.75], [2.5, 0.3, -0.5], 0.085), "pen", x, z, y]);
+  // the pen is kept in two loops along the edge, clear of the pages
+  for (const at of [-0.62, 0.62]) hit = near(hit, [box(x - 2.39, y - 0.11, z - at, 0.13, 0.115, 0.13, 0.06), "cover", x, z, 0]);
+  return near(hit, [rod(x, y, z, [2.4, 0.13, -1.18], [2.4, 0.13, 1.18], 0.085), "pen", x, z, y]);
 }
 /** The handheld's screen: half its width and height, and its middle. */
 export const LCD = { w: 0.86, h: 0.7, z: 0.9 };
@@ -172,7 +183,7 @@ function chair(x, y0, z) {
 }
 
 const THINGS = [
-  ["laptop", laptop, 1, 3.6, 1.6], ["notebook", notebook, 2, 3.1, 0.3], ["console", gameboy, 3, 2.3, 0.3], ["postcard", postcard, 4, 2.1, 1.1], ["mug", mug, 5, 1.7, 0.6], ["pot", pot, 6, 2.6, 1.5],
+  ["laptop", laptop, 1, 3.6, 1.6], ["notebook", notebook, 2, 2.3, 0.3], ["spread", spread, 2, 3.1, 0.3], ["console", gameboy, 3, 2.3, 0.3], ["postcard", postcard, 4, 2.1, 1.1], ["mug", mug, 5, 1.7, 0.6], ["pot", pot, 6, 2.6, 1.5],
   ["dish", dish, 0, 1.9, 0.1], ["plate", plate, 0, 2.3, 0.1], ["croissant", croissant, 7, 2.1, 0.6], ...[1, 2, 3].map((n) => [`croissant${n}`, (x, y, z) => croissant(x, y, z, n), 7, 2.1, 0.6]), ["jar", jar, 0, 3.4, 2], ["cup2", cup, 0, 1.9, 0.6], ["stand", stand, 0, 0.8, 0.1], ["chairL", chair, 0, 6.4, -2.6], ["chairR", chair, 0, 6.4, -2.6],
 ];
 /** Which things are there, and whether the table is too. */

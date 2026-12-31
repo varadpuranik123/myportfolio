@@ -1,22 +1,23 @@
 /**
  * Two Earths falling into each other. This paints the same sky as scripts/scenery/clash.mjs,
  * number for number, but on the graphics card, where it can move: at second 0 it is the
- * wallpaper itself. The two break where they touch, the burning rubble eats its way into both,
- * and then the wreck is hollowed out from the inside. What is still whole never moves: only what
- * has come loose winds its way down, into a churning knot in the middle that feeds on it and
- * grows. When there is nothing left that goes too, two new worlds come in from above and below,
- * and where they touch it is the wallpaper again.
+ * wallpaper itself. The two break where they touch, and the burning rubble eats its way into both.
+ * Then the wreck comes to pieces: every fragment lets go at its own moment, from the inside and
+ * from the edges at once, drifts, splits, and falls round and down into a churning knot in the
+ * middle that feeds on it and grows. Nothing is ever made smaller; it is only broken and pulled in.
+ * When there is nothing left the knot goes too, two new worlds come in from above and below, and
+ * where they touch it is the wallpaper again.
  */
 export type Stage = { /** The number that marks sky in the scene's map. */ sky: number; ramps: Record<string, [lo: number, n: number]>; /** Land or sea, 360 by 180, as base64. */ map: string };
 
 const W = 1536, H = 864, BACK = 2.05, TILT = (-17 * Math.PI) / 180, HIT = [566, 396] as const, UP = [Math.sin(TILT), -Math.cos(TILT)], ALONG = [Math.cos(TILT), Math.sin(TILT)];
 /* when they are done grinding; when the wreck starts to crumble, and how long until the last of it has come loose;
    when nothing is left; and how long two new worlds take to arrive */
-const GRIND = 11, LOOSE = 9.8, CRUMBLE = 8, END = 21.6, ARRIVE = 7.6, ROUND = END + ARRIVE;
+const GRIND = 11, LOOSE = 9.8, CRUMBLE = 6, END = 20.2, ARRIVE = 7.6, ROUND = END + ARRIVE;
 /** How far out of the picture the new worlds start, and how far apart they are, in dots, when they first touch. */
 const AWAY = 660, TOUCH = 84;
-/** How far the crumbling has got, in the measure of worn() below: under NEAR nothing, over NEAR + SPAN everything. */
-const NEAR = -110, SPAN = 670, EASE = 1.12;
+/** The fragments: how large they are, in dots, and how long the last ones take to arrive. */
+const SHARD = 25, FALL = 3.2;
 
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const smooth = (a: number, b: number, v: number) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -32,19 +33,19 @@ function arriving(x: number) {
 /** Where everything stands at t seconds into the story. The worlds never spin, nor does their wreck; only what has come off it does. */
 function at(t: number) {
   if (t >= END) return arriving(clamp((t - END) / ARRIVE));
-  const f = clamp(t / GRIND), start = smooth(0, 1.4, t), pull = f ** 1.5, gap = 1 - 0.7 * pull, u = clamp((t - 6.8) / 11), eaten = clamp((t - LOOSE) / CRUMBLE), alight = smooth(LOOSE, LOOSE + 2, t) * smooth(END - 0.6, END - 1.1, t);
+  const f = clamp(t / GRIND), start = smooth(0, 1.4, t), pull = f ** 1.5, gap = 1 - 0.7 * pull, u = clamp((t - 6.8) / 11), eaten = clamp((t - LOOSE - 0.4) / (CRUMBLE + FALL - 0.8)), alight = smooth(LOOSE, LOOSE + 2, t) * smooth(END - 0.6, END - 1.1, t);
   const beyond = (by: number, side: number) => [HIT[0] + (UP[0] * by + ALONG[0] * side) / BACK, HIT[1] + (UP[1] * by + ALONG[1] * side) / BACK];
   return {
     a: beyond(438 * gap, 40 * gap), b: beyond(-398 * gap, 20 * gap),
     stretch: 0.16 * smooth(0.05, 0.5, f) * (1 - f), fat: 1 + 1.9 * pull + 1.2 * smooth(0.1, 0.6, u), hot: 0.1 * pull + 0.2 * smooth(0.4, 0.9, u),
     crack: 0.5 * smooth(0.04, 0.9, f), lift: smooth(0.16, 1, f), boil: 0.26 * t * start + 0.9 * pull, fly: pull,
-    now: t, front: t < LOOSE ? -1e4 : NEAR + SPAN * eaten ** EASE,
+    now: t, /** Whether it has started to come to pieces. */ front: t < LOOSE - 1.2 ? -1e4 : 0,
     /** The knot in the middle: how large it has grown on what fell into it. Every bit makes it hungrier, until there is nothing left and it goes too. */
-    knot: (9 + 62 * eaten ** 1.7) * smooth(LOOSE + 0.8, LOOSE + 2.6, t) * (1 - clamp((t - (END - 1.75)) / 1.5) ** 2.6),
+    knot: (9 + 62 * eaten ** 1.7) * smooth(LOOSE + 0.8, LOOSE + 2.6, t) * (1 - clamp((t - (END - 1.4)) / 1.25) ** 2.6),
     feed: alight, flow: Math.max(0, t - LOOSE), born: 1,
   };
 }
-export type Light = { /** Firelight on whatever stands on the moon, and the dark afterwards. */ warm: number; dark: number; /** Ground trembling, in dots. */ shake: number };
+export type Light = { /** Firelight on whatever stands on the moon, and the dark afterwards. */ warm: number; dark: number };
 
 const COMMON = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
@@ -68,17 +69,20 @@ float sm(float a, float b, float v) { float t = clamp((v - a) / (b - a), 0., 1.)
 const int B4[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
 float bayer(ivec2 p) { return (float(B4[(p.y & 3) * 4 + (p.x & 3)]) + .5) / 16.; }
 int pickBy(ivec2 r, float v, float g, float strength) { float n = float(r.y - 1); return r.x + int(floor(clamp(clamp(v, 0., 1.) * n + (g - .5) * strength, 0., n) + .5)); }
-/** The order in which the wreck comes apart, for a spot this far from its middle: the inside first, and in clumps. */
-float worn(vec2 p) { float a = .66 * length(p) + 500. * (.6 * fbm(vec3(p * .0085, 31.), 3) + .4 * fbm(vec3(p * .034, 32.), 3) - .43); return a > 380. ? min(500., 380. + (a - 380.) * .4) : a; }
-/** When that is, in seconds. */
-float loosened(float a) { return ${LOOSE.toFixed(1)} + ${CRUMBLE.toFixed(1)} * pow(clamp((a - (${NEAR}.)) / ${SPAN}., 0., 1.), 1. / ${EASE}); }
+/** The middle of a fragment, from the middle of it all. */
+vec2 shardAt(ivec2 k) { return (vec2(k) + .5 + .8 * (vec2(hash3(k.x, k.y, 221), hash3(k.x, k.y, 222)) - .5)) * ${SHARD}.; }
+/** When what is here lets go, in seconds: mostly from the inside out, but the edges fray at the same time, in clumps. */
+float goes(vec2 p) {
+  float e = length(vec2(dot(p, ALONG0) * .6, dot(p, UP0) * 1.04)), inner = .04 + .92 * e / 330., limb = 1.02 - .86 * sm(130., 350., e), clump = fbm(vec3(p * .013 + 4., 17.), 3);
+  return ${LOOSE.toFixed(1)} + ${CRUMBLE.toFixed(1)} * pow(clamp(mix(inner, min(inner, limb), sm(.43, .53, clump)) + .5 * (fbm(vec3(p * .022, 31.), 3) - .5), 0., 1.), .9);
+}
 vec2 spin(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(p.x * c - p.y * s, p.x * s + p.y * c); }
 /** How hard the loose pieces are swept round: hardly at all when the first ones go, and more with every one that follows. */
 float swept() { return .3 + 1.75 * pow(clamp((now - ${LOOSE.toFixed(1)}) / ${CRUMBLE.toFixed(1)}, 0., 1.), 1.2); }
 /** What falls winds in: the closer, the faster round. */
 float winding(float from, float r, float luck) { return swept() * (.62 + .4 * luck) * (pow(from / (r + 16.), .72) - pow(from / (from + 16.), .72)); }
 /** A free fall from r, age seconds in: slow, then faster and faster. y is how far along it is, 0 to 1. */
-vec2 drop(float r, float age, float luck) { float y = clamp(age / ((.8 + 1.3 * pow(r / 300., .8)) * (.78 + .5 * luck)), 0., 1.); return vec2(r * pow(1. - y * y, .667), y); }
+vec2 drop(float r, float age, float luck) { float y = clamp(age / ((1.2 + 1.2 * pow(r / 300., .8)) * (.72 + .62 * luck)), 0., 1.); return vec2(r * pow(1. - y * y, .667), y); }
 int wrap(float v, int n) { int i = int(floor(v)) % n; return i < 0 ? i + n : i; }
 vec4 paint(int base, int over) { vec3 c = texelFetch(pal, ivec2(base, 0), 0).rgb; vec4 o = texelFetch(pal, ivec2(over, 1), 0); return vec4(over > 0 ? mix(c, o.rgb, o.a) : c, 1.); }
 `;
@@ -111,11 +115,8 @@ vec2 scales(vec2 p, float size) {
 }
 float coals(vec2 a, vec2 b, vec2 c, out float solid) { vec2 x = scales(a, 34.), y = scales(b, 14.), z = scales(c, 6.); solid = (x.y > .42 ? .34 : 0.) + (y.y > .5 ? .26 : 0.) + (z.y > .5 ? .12 : 0.); return .62 * sm(.45, 1., x.x) + .5 * sm(.4, 1., y.x) + .26 * sm(.35, 1., z.x); }
 `;
-/* the sky, for as long as everything is still whole, and with what it takes to come apart: that half is slow to prepare and not needed for ten seconds */
-const SKY = (whole: boolean) => `${COMMON}${whole ? "#define WHOLE" : ""}
-${HERE}${LUMPS}
-uniform sampler2D skinA, skinB;
-out vec4 col;
+/* the sky with both worlds in it, always whole. raw writes colour numbers, for the fragments to be cut from */
+const HEAVENS = `
 float g; ivec2 px;
 int pick(ivec2 r, float v) { return pickBy(r, v, g, .95); }
 const ivec2 OPEN = ivec2(-1, 0); // nothing here but stars
@@ -132,8 +133,10 @@ ivec2 heavens(vec2 w, vec2 q) {
   if (speck > .9935) return ivec2(pick(CLOUD, .2 + .6 * hash3(k.x, k.y, 8)), speck > .9985 ? STAR.x + int(speck * 99991.) % 8 : 0);
   return ivec2(pick(NIGHT, .5 * sm(.5, .74, fbm(vec3(w.x * .005 + 3., w.y * .007, 6.), 5))), 0);
 }
-/** Light is only ever added: fire that is brighter already stays as it is. */
-ivec2 add(ivec2 c, float tone) { int i = pick(FIRE, tone); return c.x >= FIRE.x && c.x < FIRE.x + FIRE.y && c.x >= i ? c : ivec2(i, 0); }
+`;
+const SKY = `${COMMON}${HERE}${LUMPS}${HEAVENS}
+uniform sampler2D skinA, skinB; uniform int raw;
+out vec4 col;
 struct Belt { float s, t, d, life, heat, wide, core, bulk, clot; };
 Belt belt(vec2 w) {
   Belt b; vec2 r = (w - HIT) * BACK; float s = dot(r, ALONG0), t = dot(r, UP0);
@@ -194,30 +197,74 @@ ivec2 falling(vec2 w, vec2 q) {
   return OPEN;
 }
 void main() {
-  px = dot0(); g = bayer(px); vec2 w = vec2(px), q = w, p = w - HIT; float r = length(p), left = 1e4; ivec2 c;
-#ifndef WHOLE
-  if (front > -9e3) {
-    // the edge of what is left hangs inwards, already being pulled at
-    vec2 dir = p / max(r, .5); q = w;
-    for (int i = 0; i <= unit; i++) { left = worn(q - HIT) - front; if (abs(left) > 140.) break; if (i == 0) q = HIT + spin(p, -.13 * exp(-abs(left) / 26.)) + dir * 46. * exp(-abs(left) / 30.); }
-    if (abs(left) < 140.) left -= 20. * (noise3(vec3(q * .16, 3.)) - .3) + 9. * (noise3(vec3(q * .5, 4.)) - .5);
-  }
-#endif
-  if (left > 0.) {
-    c = falling(w, q);
-#ifndef WHOLE
-    if (c.x >= 0 && left < 34.) { float tone = (1. - left / 34.) * (.35 + .9 * noise3(vec3(q * .09, 8. + flow))); if (tone > .2 + .3 * g) c = add(c, .1 + .72 * tone); }
-#endif
-    if (c.x < 0) c = heavens(w, q);
-    if (c.y == 0) { vec2 k = (q - HIT) * BACK; float s = dot(k, ALONG0), o = abs(dot(k, UP0)) + .00035 * s * s; if (o > 60. && o < 300. && sm(300., 60., o) * .34 * born > g) c.y = RING.x + wrap(-o * .13, 16); }
-  }
-#ifndef WHOLE
-  else {
+  px = dot0(); g = bayer(px); vec2 w = vec2(px); ivec2 c = falling(w, w); bool solid = c.x >= 0;
+  if (!solid) c = heavens(w, w);
+  if (c.y == 0) { vec2 k = (w - HIT) * BACK; float s = dot(k, ALONG0), o = abs(dot(k, UP0)) + .00035 * s * s; if (o > 60. && o < 300. && sm(300., 60., o) * .34 * born > g) c.y = RING.x + wrap(-o * .13, 16); }
+  col = raw == 1 ? vec4(vec2(c) / 255., solid ? 1. : 0., 1.) : paint(c.x, c.y);
+}`;
+/* which fragment every dot breaks off with, which third of it, and when that is; worked out once */
+const SHATTER = `${COMMON}${HERE}
+out vec4 col;
+void main() {
+  vec2 p = vec2(dot0()) - HIT, q = p + 15. * (vec2(fbm(vec3(p * .05, 71.), 3), fbm(vec3(p * .05, 72.), 3)) - .5) + 5. * (vec2(noise3(vec3(p * .3, 73.)), noise3(vec3(p * .3, 74.))) - .5);
+  ivec2 c = ivec2(floor(q / ${SHARD}.)), k = c; float best = 1e9;
+  for (int i = -1; i <= unit; i++) for (int j = -1; j <= unit; j++) { float d = distance(q, shardAt(c + ivec2(i, j))); if (d < best) { best = d; k = c + ivec2(i, j); } }
+  vec2 o = q - shardAt(k);
+  col = vec4(vec2(k + 64) / 255., floor(fract(atan(o.y, o.x) / 6.2832 + hash3(k.x, k.y, 5)) * 3.) / 255., (goes(shardAt(k)) - ${LOOSE.toFixed(1)}) / ${CRUMBLE.toFixed(1)});
+}`;
+const CUT = `uniform sampler2D shards, whole;
+ivec2 up(ivec2 p) { return ivec2(p.x, ${H - 1} - p.y); }
+`;
+/* what is still in its place, and the hollow where the rest was */
+const LEFT = `${COMMON}${HERE}${HEAVENS}${CUT}
+out vec4 col;
+void main() {
+  px = dot0(); g = bayer(px); vec2 w = vec2(px), p = w - HIT; float r = length(p); vec4 m = texelFetch(whole, up(px), 0), s = texelFetch(shards, up(px), 0); ivec2 c = ivec2(m.rg * 255. + .5);
+  float left = ${LOOSE.toFixed(1)} + ${CRUMBLE.toFixed(1)} * s.a - 1. - now;
+  if (m.b > .5 && left > 0.) {
+    // it cracks round the edge before it goes
+    if (left < 1.5) { vec4 a = texelFetch(shards, up(px + ivec2(1, 0)), 0), b = texelFetch(shards, up(px + ivec2(0, 1)), 0); if (a.rg != s.rg || b.rg != s.rg) c = ivec2(left < .7 + .6 * g ? pick(FIRE, .95 - .3 * left) : pick(CRUST, .05), 0); }
+  } else if (left <= 0. && c.x >= AIR.x && c.x < AIR.x + AIR.y) c = heavens(w, vec2(-9e3)); // the air goes with the ground
+  else if (m.b > .5) {
     // hollow: stars again, through a brown haze that thins out
-    c = heavens(w, vec2(-9e3)); vec2 m = spin(p, -.03 * pow(flow, 1.9) * (1. + 170. / (r + 60.))), z = spin(m, 1.5 * log(r * .01 + .4)); float cloud = fbm(vec3(z * .0085 * (1. + .06 * flow), 5. + flow * .1), 5), haze = feed * sm(520., 90., r) * (.3 + 1.1 * sm(.34, .72, cloud)) * (.45 + 1.1 * fbm(vec3(m * .045, 12.), 3)) * sm(10.4, 4., flow);
+    c = heavens(w, vec2(-9e3)); vec2 k = spin(p, -.03 * pow(flow, 1.9) * (1. + 170. / (r + 60.))), z = spin(k, 1.5 * log(r * .01 + .4)); float cloud = fbm(vec3(z * .0085 * (1. + .06 * flow), 5. + flow * .1), 5), haze = feed * sm(520., 90., r) * (.2 + 1.1 * sm(.34, .72, cloud)) * (.45 + 1.1 * fbm(vec3(k * .045, 12.), 3)) * sm(10.4, 4., flow);
     if (haze > .06 + .6 * g) c = ivec2(pick(FIRE, .02 + .2 * haze), 0);
   }
-#endif
+  col = paint(c.x, c.y);
+}`;
+/* the fragments, each in three parts that go their own way once it is falling */
+const SHARD_V = `${COMMON}
+layout(location = 0) in vec3 one;
+flat out vec4 it; flat out vec4 own; flat out vec2 home;
+void main() {
+  ivec2 k = ivec2(one.xy); vec2 c = shardAt(k); int id = (k.x + 64) * 131 + k.y + 64, part = id * 3 + int(one.z); float r = length(c), age = now - goes(c) + 1., luck = hash1(id + 9000);
+  gl_Position = vec4(2., 2., 2., 1.);
+  if (front < -9e3 || age <= 0.) return;
+  float fall = max(0., age - 1.), life = 1.5 + 1.1 * luck + .6 * r / 330., y = clamp(fall / life, 0., 1.), apart = sm(.12, .5, y);
+  // the three parts stay together at first, then one gets ahead and another falls behind
+  y = clamp(fall / (life * mix(1., .78 + .44 * hash1(part + 100), apart)), 0., 1.); luck = mix(luck, hash1(part + 200), apart);
+  if (y >= .995) return;
+  float loose = clamp(age, 0., 1.), from = r - 10. * loose * loose, to = from * pow(1. - y * y, .62), turn = winding(from, to, luck);
+  if (to < knot * .55 && y > .3) return;
+  vec2 way = c / max(r, .5), stray = (vec2(hash1(part + 300), hash1(part + 400)) - .5) * (10. * loose + 74. * sm(0., .45, y) * sm(1., .5, y));
+  it = vec4(HIT + spin(way, turn) * to + stray, 0., 0.); float a = (hash1(id + 500) - .5) * .3 * loose + turn * .7 + (hash1(part + 600) - .5) * 7. * y * y; it.zw = vec2(cos(a), sin(a));
+  own = vec4(vec2(k), one.z, y); home = c;
+  vec2 s = it.xy + .5 + (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.) * 31.;
+  gl_Position = vec4(s.x / ${W / 2}. - 1., 1. - s.y / ${H / 2}., 0., 1.);
+}`;
+const SHARD_F = `${COMMON}${HERE}${CUT}
+flat in vec4 it; flat in vec4 own; flat in vec2 home; out vec4 col;
+bool mine(ivec2 p) { vec3 s = floor(texelFetch(shards, up(p), 0).rgb * 255. + .5); return s.xy == own.xy + 64. && s.z == own.z; }
+void main() {
+  ivec2 px = dot0(); float g = bayer(px); vec2 d = vec2(px) - it.xy; d = vec2(d.x * it.z + d.y * it.w, d.y * it.z - d.x * it.w); ivec2 at = ivec2(floor(HIT + home + d + .5));
+  if (at.x < 1 || at.y < 1 || at.x > ${W - 2} || at.y > ${H - 2} || !mine(at)) discard;
+  vec4 m = texelFetch(whole, up(at), 0); if (m.b < .5) discard;
+  // it is eaten away as it falls, never shrunk
+  float y = own.w, bite = noise3(vec3(vec2(at) * .3, 3.)) * .7 + noise3(vec3(vec2(at) * .9, 5.)) * .3; if (bite < sm(.28, 1., y) * .86) discard;
+  ivec2 c = ivec2(m.rg * 255. + .5); bool rim = !mine(at + ivec2(1, 0)) || !mine(at - ivec2(1, 0)) || !mine(at + ivec2(0, 1)) || !mine(at - ivec2(0, 1)) || bite < sm(.28, 1., y) * .86 + .06 * y;
+  if (rim) c = ivec2(pickBy(FIRE, .62 + .36 * y, g, .9), 0);
+  else if (c.x >= FIRE.x && c.x < FIRE.x + FIRE.y) c.x = min(c.x + int(float(FIRE.y) * .3 * y * y + g), FIRE.x + FIRE.y - 1);
+  else if (hash3(at.x >> 1, at.y >> 1, 8) < y * 1.1) c = ivec2(pickBy(FIRE, .3 + .5 * y, g, .9), 0);
   col = paint(c.x, c.y);
 }`;
 
@@ -253,8 +300,8 @@ vec2 moved(vec2 p, float key, float out0, bool still, out float heat) {
   if (born < 1. && !still) rel = ALONG0 * s * pow(born, .55) + UP0 * t * pow(born, .8);
   else if (!still) rel = ALONG0 * s * (1. + .2 * fly) + UP0 * (t * (1. + .3 * fly) + sign(t) * fly * (14. + 120. * hash1(k + 71)) * (.3 + out0));
   // it stays where it is until the crumbling gets to it, and then it falls
-  float was = length(rel), age = now - loosened(worn(rel)) - .3 * hash1(k + 4400), luck = hash1(k + 4300); heat = 0.;
-  if (age > 0.) { vec2 d = drop(was, age * 1.08, luck); rel = spin(rel * d.x / max(was, 1.), winding(was, d.x, luck)); heat = d.y * d.y; }
+  float was = length(rel), age = now - goes(rel) - .5 * hash1(k + 4400), luck = hash1(k + 4300); heat = 0.;
+  if (age > 0. && !still) { vec2 d = drop(was, age * 1.08, luck); rel = spin(rel * d.x / max(was, 1.), winding(was, d.x, luck)); heat = d.y * d.y; }
   return HIT + rel;
 }`;
 const PIECE_V = `${COMMON}${MOVE}
@@ -265,7 +312,7 @@ void main() {
   // new ones are thrown out of the place where the two worlds touch, still glowing
   if (thrown) { p = HIT + (one.xy - HIT) * pow(born, .85 + .5 * hash1(int(one.w) + 91)); heat = 0.; } float far = distance(p, HIT);
   // gone once it is all the way in
-  float r = one.z * (loose ? 1. : 1. + .55 * fly) * (heat > 0. ? sm(3., 60., far) : 1.) * (thrown ? sm(12., 90., far) : loose ? 1. : sm(.02, .75, born));
+  float r = one.z * (loose ? 1. : 1. + .55 * fly) * (heat > 0. ? sm(3., 60., far) : 1.) * (thrown ? sm(12., 90., far) : loose ? 1. - sm(${(LOOSE + 0.6).toFixed(1)}, ${(LOOSE + 2.4).toFixed(1)}, now) : sm(.02, .75, born));
   it = vec4(p, r, one.w); own = vec4(one.xy, one.z, min(1., two.x + (loose ? 0. : .4 * fly) + heat + (thrown ? .8 * (1. - born) : 0.)));
   lie = vec2(hash1(int(one.w) + 77) * 6.283 + (loose ? 0. : (hash1(int(one.w) + 79) - .5) * (.5 * fly + 7. * heat)), .55 + .4 * hash1(int(one.w) + 5));
   vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1., s = p + .5 + c * (r + 1.);
@@ -292,13 +339,8 @@ layout(location = 0) in vec4 one; layout(location = 1) in vec4 two;
 flat out vec4 it; flat out vec4 own;
 void main() {
   float heat; vec2 p, way = two.zw; float far = one.z * (1. + 2.5 * fly), bright = two.x, hidden = 0.;
-  if (two.y > 1.5) {
-    // dust lifted off the moon, falling the long way in
-    float s = fract(flow * .2 + hash1(int(one.w) + 31)), k = pow(s, 2.2); p = mix(one.xy, HIT, k) + UP0 * 46. * sin(3.1416 * k) * (hash1(int(one.w) + 32) - .2); way = normalize(HIT - p); far = 1. + 9. * k; bright = k; hidden = 1. - feed * sm(0., .12, s) * sm(1., .9, s) * 1.02; if (distance(p, HIT) < far + 6.) hidden = 1.;
-  } else {
-    p = moved(one.xy, one.w + 20000., two.y, false, heat); vec2 rel = p - HIT; hidden = 1. - sm(.1, 1., born); far *= mix(3., 1., born);
-    if (heat > 0.) { way = spin(normalize(rel + .001), -.25 - .95 * heat); far += 26. * heat * sm(0., 60., length(rel)); bright = min(1., bright + heat); if (length(rel) < 4.) hidden = 1.; }
-  }
+  p = moved(one.xy, one.w + 20000., two.y, false, heat); vec2 rel = p - HIT; hidden = 1. - sm(.1, 1., born); far *= mix(3., 1., born);
+  if (heat > 0.) { way = spin(normalize(rel + .001), -.25 - .95 * heat); far += 26. * heat * sm(0., 60., length(rel)); bright = min(1., bright + heat); if (length(rel) < 4.) hidden = 1.; }
   it = vec4(p, far, one.w); own = vec4(way, bright, hidden);
   vec2 a = p - 2., b = p + way * far, lo = min(a, b) - 2., hi = max(a, b) + 3., s = mix(lo, hi, vec2(gl_VertexID & 1, gl_VertexID >> 1));
   gl_Position = vec4(s.x / ${W / 2}. - 1., 1. - s.y / ${H / 2}., 0., 1.);
@@ -309,7 +351,6 @@ void main() {
   ivec2 px = dot0(); vec2 w = vec2(px); int n = int(it.w); float g = bayer(px), j = floor(dot(w - it.xy, own.xy) / dot(own.xy, own.xy) + .5);
   bool on = false; for (float k = -1.; k <= 1.; k++) { float i = j + k; if (i >= 0. && i < it.z && all(equal(floor(it.xy + own.xy * i + .5), w))) { on = true; j = i; break; } }
   if (!on || (own.w > 0. && own.w >= hash1(n + 5200))) discard;
-  if (n >= 30000 && own.z < .55) { col = paint(pickBy(CLOUD, .3 + .5 * own.z, g, .7), 0); return; }
   col = paint(pickBy(FIRE, .42 + .45 * (j / it.z) * own.z + .1, g, .7), n % 2 == 1 ? EMBER.x + wrap(float(n * 5) + j, 16) : 0);
 }`;
 
@@ -318,9 +359,9 @@ const GRAIN_V = `${COMMON}
 layout(location = 0) in vec3 one;
 flat out vec4 it; flat out vec3 own;
 void main() {
-  vec2 rel = one.xy - HIT; int k = int(one.z); float was = length(rel), luck = hash1(k + 1), age = now - loosened(worn(rel)) + .16 - .5 * hash1(k + 2) * hash1(k + 3); vec2 d = drop(was, age, luck);
+  vec2 rel = one.xy - HIT; int k = int(one.z); float luck = hash1(k + 1), age = (now - goes(rel) - .1 - .5 * hash1(k + 2) * hash1(k + 3)) * 1.32; float was = length(rel); vec2 d = drop(was, age, luck);
   if (front < -9e3 || age <= 0. || d.y >= .999 || (d.x < knot * .5 && d.y > .4)) { gl_Position = vec4(2., 2., 2., 1.); return; }
-  float wide = hash1(k + 5) > .97 ? 4. : hash1(k + 5) > .88 ? 3. : hash1(k + 5) > .55 ? 2. : 1.; vec2 out1 = rel / max(was, 1.), e = drop(was, max(0., age - .03), luck);
+  float wide = hash1(k + 5) > .97 ? 4. : hash1(k + 5) > .88 ? 3. : hash1(k + 5) > .55 ? 2. : 1.; vec2 out1 = rel / max(was, 1.), e = drop(was, max(0., age - .04), luck);
   // drifting a little before it goes
   vec2 stray = (vec2(hash1(k + 6), hash1(k + 7)) - .5) * 46. * sm(0., .5, d.y) * sm(1., .6, d.y), p = HIT + spin(out1, winding(was, d.x, luck)) * d.x + stray, before = HIT + spin(out1, winding(was, e.x, luck)) * e.x + stray, dir = before - p; float quick = length(dir); dir = quick > .001 ? dir / quick : out1;
   float tail = clamp(quick * .62, 0., 13.) * luck * sm(.3, .75, d.y);
@@ -350,20 +391,18 @@ function wreckage() {
     const s = (hash1(i + 3000) * 2 - 1) * 1300 * hash1(i + 4500) ** 0.5, side = hash1(i + 6000) > 0.5 ? 1 : -1, out = 40 + 300 * hash1(i + 7500) ** 2, lean = 0.4 * (hash1(i + 10500) - 0.5) + s * 0.0005, [x, y] = beyond(side * out, s);
     return hash1(i + 12000) > smooth(1300, 500, Math.abs(s)) ? null : [x, y, 1.5 + 6 * hash1(i + 9000) ** 3, i, smooth(340, 60, out), out / 340, UP[0] * side + ALONG[0] * lean, UP[1] * side + ALONG[1] * lean];
   }).filter((s) => s !== null);
-  // the edge of the moon, where its dust comes loose
-  const dust = Array.from({ length: 420 }, (_, i) => { const x = 610 + 780 * hash1(i + 30_500); return [x, 662 + (x - 1176) ** 2 / 1750 + 6 * hash1(i + 30_900), 1, 30_000 + i, 0, 2, 0, -1]; });
   // grains, wherever there will be something to crumble
   const worlds = at(GRIND), grains: number[] = [];
   for (let i = 0; grains.length < 3 * 21_000 && i < 90_000; i++) {
     const a = hash1(i + 60_000) * 2 - 1, b = hash1(i + 160_000) * 2 - 1, x = HIT[0] + 610 * a * ALONG[0] + 360 * b * UP[0], y = HIT[1] + 610 * a * ALONG[1] + 360 * b * UP[1];
     if (Math.hypot(x - worlds.a[0], y - worlds.a[1]) < 296 || Math.hypot(x - worlds.b[0], y - worlds.b[1]) < 276 || (Math.abs(b) < 0.62 && hash1(i + 260_000) > Math.abs(a) ** 3)) grains.push(x, y, i * 8);
   }
-  return { pieces: new Float32Array([...near, ...pieces].flat()), sparks: new Float32Array([...sparks, ...dust].flat()), grains: new Float32Array(grains) };
+  return { pieces: new Float32Array([...near, ...pieces].flat()), sparks: new Float32Array(sparks.flat()), grains: new Float32Array(grains) };
 }
 
 export type Collision = ReturnType<typeof build>;
-function build(gl: WebGL2RenderingContext, stage: Stage, made: Record<"bake" | "sky" | "piece" | "spark" | "grain" | "knot", WebGLProgram>, late: { program: WebGLProgram; ready: () => boolean; sound: () => boolean }) {
-  const uniforms = new Map([...Object.values(made), late.program].map((p) => [p, new Map<string, WebGLUniformLocation | null>()]));
+function build(gl: WebGL2RenderingContext, stage: Stage, made: Record<"bake" | "sky" | "piece" | "spark" | "grain" | "knot" | "shatter" | "left" | "shard", WebGLProgram>) {
+  const uniforms = new Map(Object.values(made).map((p) => [p, new Map<string, WebGLUniformLocation | null>()]));
   const where = (p: WebGLProgram, name: string) => { const known = uniforms.get(p)!; if (!known.has(name)) known.set(name, gl.getUniformLocation(p, name)); return known.get(name)!; };
   const picture = (unit: number, w: number, h: number, inner: number, format: number, type: number, data: ArrayBufferView | null, soft = false) => {
     const t = gl.createTexture()!;
@@ -375,12 +414,8 @@ function build(gl: WebGL2RenderingContext, stage: Stage, made: Record<"bake" | "
   };
   const colours = new Uint8Array(2048);
   picture(0, 256, 2, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, colours);
-  const settle = (p: WebGLProgram) => { gl.useProgram(p); for (const [name, r] of Object.entries(stage.ramps)) gl.uniform2i(where(p, name), r[0], r[1]); gl.uniform1i(where(p, "pal"), 0); gl.uniform1i(where(p, "unit"), 1); gl.uniform1i(where(p, "skinA"), 1); gl.uniform1i(where(p, "skinB"), 2); };
+  const settle = (p: WebGLProgram) => { gl.useProgram(p); for (const [name, r] of Object.entries(stage.ramps)) gl.uniform2i(where(p, name), r[0], r[1]); gl.uniform1i(where(p, "pal"), 0); gl.uniform1i(where(p, "unit"), 1); gl.uniform1i(where(p, "skinA"), 1); gl.uniform1i(where(p, "skinB"), 2); gl.uniform1i(where(p, "shards"), 4); gl.uniform1i(where(p, "whole"), 5); };
   Object.values(made).forEach(settle);
-  let second: WebGLProgram | null = null;
-  /** The half that comes apart, once it is there; asking for it too early waits for it. */
-  const apart = () => { if (!second) { second = late.sound() ? late.program : made.sky; settle(second); } return second; };
-  void (async () => { while (!second && !gl.isContextLost() && !late.ready()) await new Promise((r) => setTimeout(r, 120)); if (!gl.isContextLost()) apart(); })();
   const set = (p: WebGLProgram, s: ReturnType<typeof at>) => {
     gl.useProgram(p);
     gl.uniform2f(where(p, "eA"), s.a[0], s.a[1]); gl.uniform2f(where(p, "eB"), s.b[0], s.b[1]);
@@ -398,6 +433,11 @@ function build(gl: WebGL2RenderingContext, stage: Stage, made: Record<"bake" | "
   gl.bindVertexArray(blank);
   set(made.bake, at(0)); gl.uniform1i(where(made.bake, "landMap"), 3);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+  // which fragment each dot belongs to, and a place to paint the whole wreck they are cut from
+  const canvasFor = (unit: number) => { const t = picture(unit, W, H, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, null), f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return f; };
+  gl.viewport(0, 0, W, H);
+  canvasFor(4); set(made.shatter, at(0)); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const wreck = canvasFor(5);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   // the wreckage
   const { pieces, sparks, grains } = wreckage();
@@ -407,7 +447,7 @@ function build(gl: WebGL2RenderingContext, stage: Stage, made: Record<"bake" | "
     sizes.reduce((from, size, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, stride, from); gl.vertexAttribDivisor(i, 1); return from + size * 4; }, 0);
     return { v, n: data.length / (stride / 4) };
   };
-  const rocks = list(pieces, [4, 2]), embers = list(sparks, [4, 4]), crumbs = list(grains, [3]);
+  const rocks = list(pieces, [4, 2]), embers = list(sparks, [4, 4]), crumbs = list(grains, [3]), broken = list(Float32Array.from(Array.from({ length: 57 * 37 * 3 }, (_, i) => [Math.floor(i / 111) - 28, (Math.floor(i / 3) % 37) - 18, i % 3]).flat()), [3]);
   gl.viewport(0, 0, W, H);
   return {
     canvas: gl.canvas as HTMLCanvasElement,
@@ -417,7 +457,14 @@ function build(gl: WebGL2RenderingContext, stage: Stage, made: Record<"bake" | "
       for (let i = 0; i < 1024; i++) { colours[i] = i % 4 === 3 ? 255 : base[i]; colours[1024 + i] = over[i]; }
       gl.activeTexture(gl.TEXTURE0); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 2, gl.RGBA, gl.UNSIGNED_BYTE, colours);
       gl.enable(gl.SCISSOR_TEST); gl.scissor(from, 0, to - from, H);
-      set(s.front > -9e3 ? apart() : made.sky, s); gl.bindVertexArray(blank); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const torn = s.front > -9e3;
+      if (torn) gl.bindFramebuffer(gl.FRAMEBUFFER, wreck);
+      set(made.sky, s); gl.uniform1i(where(made.sky, "raw"), torn ? 1 : 0); gl.bindVertexArray(blank); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (torn) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        set(made.left, s); gl.drawArrays(gl.TRIANGLES, 0, 3);
+        set(made.shard, s); gl.bindVertexArray(broken.v); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, broken.n);
+      }
       set(made.spark, s); gl.bindVertexArray(embers.v); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, embers.n);
       if (s.knot > 0.5) { set(made.knot, s); gl.bindVertexArray(blank); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
       if (s.front > -9e3) { set(made.grain, s); gl.bindVertexArray(crumbs.v); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, crumbs.n); }
@@ -434,15 +481,16 @@ export async function createCollision(stage: Stage): Promise<Collision | null> {
   canvas.width = W; canvas.height = H;
   const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, powerPreference: "high-performance", preserveDrawingBuffer: true });
   if (!gl) return null;
+  const failed = () => { gl.getExtension("WEBGL_lose_context")?.loseContext(); return null; };
   const quiet = gl.getExtension("KHR_parallel_shader_compile");
   const program = (vertex: string, fragment: string) => { const p = gl.createProgram()!; for (const [type, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) { const s = gl.createShader(type)!; gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(p, s); } gl.linkProgram(p); return p; };
-  const made = { bake: program(FULL, BAKE), sky: program(FULL, SKY(true)), piece: program(PIECE_V, PIECE_F), spark: program(SPARK_V, SPARK_F), grain: program(GRAIN_V, GRAIN_F), knot: program(KNOT_V, KNOT_F) };
-  const second = program(FULL, SKY(false)), done = (p: WebGLProgram) => !quiet || !!gl.getProgramParameter(p, quiet.COMPLETION_STATUS_KHR);
+  const made = { bake: program(FULL, BAKE), sky: program(FULL, SKY), shatter: program(FULL, SHATTER), left: program(FULL, LEFT), shard: program(SHARD_V, SHARD_F), piece: program(PIECE_V, PIECE_F), spark: program(SPARK_V, SPARK_F), grain: program(GRAIN_V, GRAIN_F), knot: program(KNOT_V, KNOT_F) };
+  const done = (p: WebGLProgram) => !quiet || !!gl.getProgramParameter(p, quiet.COMPLETION_STATUS_KHR);
   for (const p of Object.values(made)) {
     while (!gl.isContextLost() && !done(p)) await new Promise((r) => setTimeout(r, 60));
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { console.warn("The collision could not be prepared", gl.getProgramInfoLog(p), ...(gl.getAttachedShaders(p) ?? []).map((s) => gl.getShaderInfoLog(s))); return null; }
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { console.warn("The collision could not be prepared", gl.getProgramInfoLog(p), ...(gl.getAttachedShaders(p) ?? []).map((s) => gl.getShaderInfoLog(s))); return failed(); }
   }
-  return build(gl, stage, made, { program: second, ready: () => done(second), sound: () => !!gl.getProgramParameter(second, gl.LINK_STATUS) });
+  try { return build(gl, stage, made); } catch { return failed(); }
 }
 
 /**
@@ -463,16 +511,18 @@ export function secondAt(now: number, begun: number, turned: number | null) {
 /** How far the drifting embers are kept back at t: they belong to the wallpaper. */
 export const hushed = (t: number) => (t < END ? smooth(0, 0.9, t) : smooth(ROUND, ROUND - 1.2, t));
 /** What it does to the moon and everyone on it. */
-export function lightAt(t: number, calm: boolean): Light {
-  const f = clamp(t / GRIND), { knot } = at(t), eaten = smooth(LOOSE + 2, LOOSE + CRUMBLE, t), out = smooth(END - 2, END - 0.6, t) * smooth(END + ARRIVE * 0.75, END + 1.5, t), bump = t < END ? 0 : at(t).born;
-  return { warm: 0.46 * f ** 1.6 * (1 - eaten) + 0.14 * (knot / 60), dark: 0.12 * eaten * (t < END ? 1 : 0) + (t < END ? 0.24 : 0.36) * out, shake: calm ? 0 : 2.4 * smooth(0.1, 1, f) ** 1.6 * (1 - eaten) + 0.7 * (knot / 60) + 2 * smooth(0, 0.3, bump) * smooth(1, 0.4, bump) };
+export function lightAt(t: number): Light {
+  const f = clamp(t / GRIND), { knot } = at(t), eaten = smooth(LOOSE + 2, LOOSE + CRUMBLE, t), out = smooth(END - 2, END - 0.6, t) * smooth(END + ARRIVE * 0.75, END + 1.5, t);
+  return { warm: 0.46 * f ** 1.6 * (1 - eaten) + 0.14 * (knot / 60), dark: 0.12 * eaten * (t < END ? 1 : 0) + (t < END ? 0.24 : 0.36) * out };
 }
 /** The loose rocks are dragged in too: how far they have moved, and how much of them is gone. */
 export function shoved(x: number, y: number, t: number): [dx: number, dy: number, gone: number] {
   const dx = x - HIT[0], dy = y - HIT[1], far = Math.hypot(dx, dy) || 1;
   // after everything is gone, new ones are thrown out of the place where the next two touch
   if (t >= END) { const out = at(t).born ** (0.85 + 0.5 * hash1(Math.round(x + y))); return [dx * (out - 1), dy * (out - 1), smooth(90, 24, far * out)]; }
-  const luck = hash1(Math.round(x + y)), age = t - LOOSE - CRUMBLE * clamp((Math.min(440, 0.66 * far) - NEAR) / SPAN) ** (1 / EASE), k = clamp(age / ((0.8 + 1.3 * (far / 300) ** 0.8) * (0.9 + 0.3 * luck))), now = (1 - k * k) ** 0.667;
+  // the ones over the moon fade before the pull ever gets to them
+  if (x > 980) return [0, 0, smooth(LOOSE + 0.6, LOOSE + 2.4, t)];
+  const luck = hash1(Math.round(x + y)), age = t - LOOSE - CRUMBLE * (0.2 + 0.5 * luck), k = clamp(age / ((0.8 + 1.3 * (far / 300) ** 0.8) * (0.9 + 0.3 * luck))), now = (1 - k * k) ** 0.667;
   const a = swept(t) * (0.62 + 0.4 * luck) * ((far / (far * now + 16)) ** 0.72 - (far / (far + 16)) ** 0.72), c = Math.cos(a) * now, s = Math.sin(a) * now;
   return k > 0 ? [dx * c - dy * s - dx, dx * s + dy * c - dy, smooth(80, 24, far * now)] : [0, 0, 0];
 }

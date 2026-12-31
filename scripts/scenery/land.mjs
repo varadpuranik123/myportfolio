@@ -14,7 +14,7 @@ const SKYLINE = Array.from({ length: W + 802 }, (_, i) => { const x = i - 400; r
 const skyline = (x) => SKYLINE[Math.round(clamp(x, -399, W + 400)) + 400];
 const settled = (h, X, z) => { if (h < 12) return h; const x = CX + (X * F) / z, top = EYE + ((HZ + bend(x) - skyline(x)) * z) / F; return h / Math.pow(1 + Math.pow(h / top, 4), 0.25); };
 /** Where the picture is taken from: z enlarges, (x, y) is the corner. A closer look paints more, never bigger pixels. */
-export const view = { x: 0, y: 0, z: 1 };
+export const view = { x: 0, y: 0, z: 1, near: 84 };
 
 export const river = (z) => -34 + 62 * Math.sin(z * 0.0062 + 0.5) + 46 * Math.sin(z * 0.0023 + 2.2);
 export const rwide = (z) => 11 + 0.014 * z + 3 * noise3(z * 0.02, 4, 4);
@@ -47,7 +47,7 @@ export function terrain(X, z) {
   return mix(h, Math.floor(h / st) * st + st * smooth(0.7, 1, fract(h / st)), terr);
 }
 /** Where a ray from the eye lands: distance along the ground, or -1 for sky. */
-export function cast(x, y, z0 = 84, z1 = 4000) {
+export function cast(x, y, z0 = view.near, z1 = 4000) {
   const sx = (x - CX) / F, sy = (HZ + bend(x) - y) / F;
   let pz = z0;
   for (let z = z0; z < z1;) {

@@ -186,6 +186,7 @@ export function tint(h, blank = false) {
       return Math.abs(fract(x * 3) - 0.5) < 0.36 && y > 0.1 && y < 0.95 ? [P.white, Math.abs(fract(y * 6) - 0.5) < 0.12 ? 0.5 : 1] : [P.toy, 0.98];
     }
     case "cover": return [P.oak, 0.34 + 0.5 * light];
+    case "leaves": return [P.white, 0.5 + 0.42 * light - (Math.abs(fract(a * 24) - 0.5) < 0.2 ? 0.24 : 0)];
     case "page": {
       const fold = smooth(0.16, 0, Math.abs(a));
       if (blank) return [P.white, 0.62 + 0.42 * light - 0.36 * fold];

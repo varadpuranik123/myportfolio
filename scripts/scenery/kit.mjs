@@ -12,6 +12,8 @@ import * as beasts from "./beasts.mjs";
 export const W = 1536, H = 864;
 /** Whatever is near the table sits a little higher than it was drawn, so wide windows never cut it off. */
 export const LIFT = 44;
+/** The number of everything that stands near and is nothing in particular. */
+const STILL = 14;
 
 /* ---------- colour ---------- */
 const free = (r, n = r.n, from = 0) => ({ lo: r.lo + from, n });
@@ -121,7 +123,7 @@ function vapour(over) {
 }
 const cast = (world) => world.crew.map((c) => {
   const lift = c.far ? 0 : LIFT, [l, t, r, b] = c.box, box = { x: Math.floor(c.x - l), y: Math.floor(c.y - t), w: Math.ceil(l + r), h: Math.ceil(t + b) }, f = frames(c.name, c.id ?? 0, box, c.n, (s, i) => c.draw(new Brush(s, { x: 0, y: 0, z: 1 }), i), { ...REST, ...c.play });
-  return { ...f, y: f.y - lift, ...(c.drift && { drift: c.drift }), ...(c.cross && { cross: c.cross }) };
+  return { ...f, y: f.y - lift, ...(c.far && { far: true }), ...(c.route && { route: c.route }), ...(c.drift && { drift: c.drift }), ...(c.cross && { cross: c.cross }) };
 });
 const names = (world) => ({ table: 1, ...Object.fromEntries(world.crew.filter((c) => c.id).map((c) => [c.kind ?? c.name, c.id])) });
 export function wide(world) {
@@ -133,12 +135,13 @@ export function wide(world) {
       region.fill(0);
       world.behind?.(far);
       if (world.sky) region.fill(world.sky); // what is painted from here on stands in front of the sky
+      s.tag = STILL;
       world.ground(near); world.landmark?.(near);
       back(kept, base, over);
       for (const [k] of kept) region[k] = 1;
       vapour(over);
       world.above?.(near);
-      return { sprites: cast(world), white: WHITE, ...(world.dark && { dark: true }), ...world.also?.() };
+      return { still: STILL, sprites: cast(world), white: WHITE, ...(world.dark && { dark: true }), ...world.also?.() };
     },
   };
 }

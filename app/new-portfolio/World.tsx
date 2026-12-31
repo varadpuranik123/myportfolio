@@ -1,38 +1,43 @@
 "use client";
 
 import { flushSync } from "react-dom";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { IconArmchair, IconArrowLeft, IconPlayerPlayFilled, IconPlayerStopFilled, IconVolume, IconVolumeOff } from "@tabler/icons-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { hush } from "./arcade";
 import { createAmbience, type Ambience, type Said } from "./ambience";
 import { now, skyAt } from "./clock";
-import { Beside, Surface } from "./CloseUp";
-import { createEngine, loadCached, loadReel, type Air, type Eat, type Engine, type Lift, type Panes, type Pour, type Rect, type Region, type Scene, type Show, type Sip } from "./engine";
+import { Arrows, Beside, Surface } from "./CloseUp";
+import { Dial, type Stop } from "./Dial";
+import { createEngine, loadCached, loadReel, type Air, type Eat, type Engine, type Lift, type Panes, type Pour, type Rect, type Region, type Scene, type Show, type Sip, type Trip } from "./engine";
+import { shutBook, type Desk as Bench } from "./Book";
 import { ART, FAR, NEAR, fit, zoom } from "./fit";
+import { Glass } from "./Glass";
 import { Icon } from "./Icon";
 import { Loader } from "./Loader";
-import { PROJECTS } from "./projects";
 import { onto } from "./quad";
-import { Speaker } from "./Speaker";
-import { hint, ICON, HINTS, ITEMS, type Item, type Place } from "./places";
+import { hint, ICON, HINTS, ITEMS, TRIPS, WORKED_ON, type Item, type Place } from "./places";
 import { viewInAddress, VIEWS, type Spot, type View } from "./views";
 import { isRaining } from "./weather";
 import styles from "./world.module.css";
+
+/** The two dials: which world, and what time of day it is there. */
+const WORLDS: Stop[] = (Object.keys(VIEWS) as View[]).filter((v) => !VIEWS[v].off).map((v) => ({ id: v, name: VIEWS[v].name, icon: VIEWS[v].icon }));
+const TIMES: Stop[] = [{ id: "dawn", name: "Dawn", icon: "dawn" }, { id: "day", name: "Day", icon: "day" }, { id: "dusk", name: "Dusk", icon: "dusk" }, { id: "night", name: "Night", icon: "night" }];
 
 type Slot = { place: Place; scene: Scene } | null;
 
 const NONE: Air = { rain: 0, petals: 0, floor: 0 };
 const base = (p: Place): Spot => (p === "valley" ? "valley" : "table");
 /** Where each hint sits, in picture pixels: just above its object. */
-const above = (place: Place, regions: Record<string, Region>): [string, number, number][] => (place === "valley" ? [["table", 1172, 588], ...(regions.rocket ? [["rocket", 1420, 312] as [string, number, number]] : [])] : place === "table" ? Object.entries(regions).map(([name, r]) => [name, name === "coffee" ? r.x + r.w * 0.44 : r.x + r.w / 2, r.y - 10]) : []);
-const TAKES = (name: string) => ["table", "rocket", "coffee", "kettle", "croissant", ...ITEMS].includes(name);
+const above = (place: Place, regions: Record<string, Region>, which: number): [string, number, number][] => (place === "valley" ? [["table", 1172, 588], ...(regions.rocket ? [["rocket", 1420, 312] as [string, number, number]] : []), ...(regions.tree ? [["tree", 1318, 352] as [string, number, number]] : []), ...Object.entries(TRIPS).filter(([name]) => regions[name]).map(([name, all]): [string, number, number] => [name, ...(all[which] ?? all[0])])] : place === "table" ? Object.entries(regions).map(([name, r]) => [name, name === "coffee" ? r.x + r.w * 0.44 : r.x + r.w / 2, r.y - 10]) : []);
+const TAKES = (name: string) => ["table", "rocket", "tree", ...Object.keys(TRIPS), "coffee", "kettle", "croissant", ...ITEMS].includes(name);
 /** Each page's own size and place once it is right in front of you. */
-const FACE: Record<string, Rect> = { work: { x: 212.4, y: 143.22, w: 695.2, h: 445.56 }, about: { x: 336.36, y: 148.6, w: 863.28, h: 566.8 }, play: { x: 318.32, y: 120.4, w: 495.36, h: 403.2 }, hello: { x: 348.8, y: 143.8, w: 838.4, h: 576.4 } };
+const FACE: Record<string, Rect> = { work: { x: 262, y: 75.7, w: 1012, h: 648.6 }, about: { x: 521.66, y: 81.02, w: 492.68, h: 701.96 }, play: { x: 318.32, y: 120.4, w: 495.36, h: 403.2 }, hello: { x: 348.8, y: 143.8, w: 838.4, h: 576.4 } };
 const SUMMIT = 640, TABLE = 1172;
-// For looking over the four hours of the world; goes away before launch.
-const HOURS = ["Dawn", "Day", "Dusk", "Night"] as const;
 
 const placeInAddress = (): Place => { const h = location.hash.slice(1); return h === "table" || (ITEMS as string[]).includes(h) ? (h as Place) : "valley"; };
 /** A scenery and every other version of it, the first one first. */
-const versions = (view: View) => { const first = VIEWS[view].of ?? view; return (Object.keys(VIEWS) as View[]).filter((v) => v === first || VIEWS[v].of === first); };
+const versions = (view: View) => { const first = VIEWS[view].of ?? view; return (Object.keys(VIEWS) as View[]).filter((v) => !VIEWS[v].off && (v === first || VIEWS[v].of === first)); };
 const isItem = (p: Place): p is Item => p !== "valley" && p !== "table";
 const settled = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 
@@ -57,16 +62,17 @@ export default function World() {
   const [laid, setLaid] = useState(0); // how many things on the table have been pointed out
   const [look, setLook] = useState(SUMMIT), [gliding, setGliding] = useState(false);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [hour, setHour] = useState<number | null>(null);
+  const [hour, setHour] = useState<number | null>(null); // the time of day that was picked; until then it is the real one
+  const [which, setWhich] = useState(0); // of several dolphins, the one that is pointed at
   const [view, setView] = useState<View | null>(null); // which scenery, once the address has been read
-  const [showing, setShowing] = useState<"no" | "soon" | "on">("no"), [playable, setPlayable] = useState(true), show = useRef<Promise<Show | null> | null>(null);
+  const [showing, setShowing] = useState<"no" | "soon" | "on">("no"), [stuck, setStuck] = useState(false), show = useRef<Promise<Show | null> | null>(null), showOf = useRef<Scene | null>(null);
   const [flying, setFlying] = useState(false); // the rocket is out
   const [sound, setSound] = useState(true), [heard, setHeard] = useState(false);
 
   const slot = slots[front], place = slot?.place ?? "valley", scene = slot?.scene ?? null, ready = status === "ready";
   const boxes = slots.map((s) => fit(s?.place ?? "valley", size.w || 1, size.h || 1, look)), box = boxes[front];
-  const live = useRef({ place, scene, front, hover, sound, size, look, hour, busy: false, rain: false, still: false, sips, bites, showing, view: "valley" as View });
-  useEffect(() => { Object.assign(live.current, { place, scene, front, hover, sound, size, look, hour, sips, bites, showing }); });
+  const live = useRef({ place, scene, front, hover, sound, size, look, hour, which, busy: false, rain: false, still: false, sips, bites, showing, view: "valley" as View });
+  useEffect(() => { Object.assign(live.current, { place, scene, front, hover, sound, size, look, hour, which, sips, bites, showing }); });
 
   /** Sets the light: the hour that was picked, the real one, or the one light a timeless place has. */
   const setLight = useCallback((instant = false) => { const { view: v, hour: picked, rain } = live.current, fixed = VIEWS[v].timeless; engine.current?.setTime(fixed ? 1 : (picked ?? skyAt(now())), instant); engine.current?.setRain(!fixed && !VIEWS[v].dry && rain, instant); }, []);
@@ -191,10 +197,15 @@ export default function World() {
       live.current.busy = false;
     }
   }, [light, setLight]);
+  const wanted = useRef<View | null>(null);
+  const pickView = useCallback((v: View) => { wanted.current = v; if (!live.current.busy) void change(v); }, [change]);
+  const warmUp = useCallback((v: View) => { void loadCached(VIEWS[v].scenes[base(live.current.place)]).catch(() => {}); }, []);
+  useEffect(() => { if (!moving && wanted.current && wanted.current !== live.current.view) void change(wanted.current); else if (!moving) wanted.current = null; }, [moving, change]);
   /** Picks a thing up, or puts it back. The table never leaves the screen. */
   const hold = useCallback(async (to: Item | "table") => {
     const e = engine.current!, { place: from, front: f, size: view, look: at, still, scene: s } = live.current, layer = e.layers[f];
     try {
+      if (from === "about") await shutBook();
       const reel = isItem(to) ? await loadReel<Lift>(to) : null;
       if (reel) lifts.current[to] = reel;
       setMoving(true);
@@ -220,6 +231,14 @@ export default function World() {
       setMoving(false);
     }
   }, [light, lay]);
+  /** What the book needs from the table: its open self, and the sheet that is painted on. */
+  const goRef = useRef<(to: Place) => void>(() => {});
+  const bench = useMemo<Bench>(() => ({
+    leave: () => goRef.current("table"),
+    async open() { const reel = await loadReel<Lift>("spread"), e = engine.current; e?.layers[live.current.front].open(reel); e?.refresh(); },
+    shut() { const e = engine.current; e?.layers[live.current.front].open(null); e?.refresh(); },
+    sheet: () => panes.current[live.current.front].hands ?? null,
+  }), []);
   /** Goes where the address says, one step at a time, and on again if it changed on the way. */
   const travel = useCallback(async () => {
     if (live.current.busy) return;
@@ -236,6 +255,8 @@ export default function World() {
     history.pushState(null, "", to === "valley" ? location.pathname + location.search : `#${to}`);
     void travel();
   }, [travel]);
+
+  useEffect(() => { goRef.current = go; }, [go]);
 
   /** A sip lifts the cup and tips it, with your head going back a little too. The third one finishes it. */
   const serve = useCallback(async (what: "coffee" | "kettle" | "croissant") => {
@@ -271,7 +292,15 @@ export default function World() {
     }
   }, [light]);
   /** Gets the moving sky ready behind the scenes; it takes a few seconds the first time. */
-  const rehearse = useCallback((s: Scene) => (show.current ??= import("./collision").then(async (story) => { const sky = s.stage && (await story.createCollision(s.stage)); return sky ? { sky, story } : null; }).catch(() => null)), []);
+  const rehearse = useCallback((s: Scene) => {
+    if (show.current && showOf.current === s) return show.current;
+    void show.current?.then((old) => old?.sky.destroy()); // one world at a time
+    showOf.current = s;
+    const one: Promise<Show | null> = import("./acts").then((acts) => acts.prepare(s)).catch(() => null)
+      // what failed is not kept, so the next time starts afresh
+      .then((made) => { if (!made && show.current === one) show.current = null; return made; });
+    return (show.current = one);
+  }, []);
   /** Lets the two worlds fall into each other, and new ones take their place. */
   const animate = useCallback(async () => {
     const e = engine.current, { scene: s, front: f, look: at } = live.current;
@@ -280,9 +309,17 @@ export default function World() {
     const timers: ReturnType<typeof setTimeout>[] = [], later = (ms: number, act: () => void) => timers.push(setTimeout(act, ms));
     try {
       light(null);
+      setStuck(false);
       setShowing("soon");
-      const ready = await rehearse(s);
-      if (!ready || ready.sky.lost() || engine.current !== e) { show.current = null; setPlayable(!!ready); return; }
+      let ready = await rehearse(s);
+      // a busy graphics card can drop it at any moment: make it again, twice at most
+      for (let i = 0; i < 2 && engine.current === e && (!ready || ready.sky.lost()); i++) {
+        if (ready) show.current = null;
+        await new Promise((r) => setTimeout(r, 500));
+        ready = await rehearse(s);
+      }
+      if (engine.current !== e) return;
+      if (!ready || ready.sky.lost()) { show.current = null; setStuck(true); return; }
       setShowing("on");
       const layer = e.layers[f], all = Object.values(s.regions).map((r) => r.id), stir = (ids: number[], ms: number) => { for (const id of ids) layer.stir(id, false, performance.now(), ms); }, rover = s.regions.rover?.id, bang = ready.story.BANG * 1000;
       const phone = window.innerWidth / window.innerHeight < 1.1;
@@ -324,7 +361,34 @@ export default function World() {
     setFlying(false);
     if (here()) { ambience.current?.rover(true, "glad"); if (phone) { setGliding(true); setLook(at); setTimeout(() => setGliding(false), 4200); } } else setGliding(false);
   }, [light]);
-  const take = useCallback((name: string) => { if (name === "rocket") void launch(); else if (name === "coffee" || name === "kettle" || name === "croissant") void serve(name); else if (TAKES(name)) go(name as Place); }, [go, serve, launch]);
+  /** The tree gives way, springs back and lets its petals go; the others look up. */
+  const shake = useCallback(() => {
+    const { scene: s, front: f } = live.current, layer = engine.current?.layers[f];
+    if (!layer || !s) return;
+    layer.shake();
+    for (const n of ["cat", "dog"]) if (s.regions[n]) layer.stir(s.regions[n].id, false, performance.now(), 2600);
+    engine.current!.refresh();
+  }, []);
+  /** The whale, the turtle and the others: off they go, and back again. */
+  const setOff = useCallback(async (name: string) => {
+    const { scene: s, front: f } = live.current, layer = engine.current?.layers[f];
+    if (!layer || !s || away.current) return;
+    if (name === "boat") { layer.boost(name, performance.now()); light(null); return; }
+    away.current = true;
+    setFlying(true);
+    light(null);
+    try {
+      const own = Object.hasOwn(s.trips, name) ? s.trips[name] : null, trip = own ? null : await loadReel<Trip>(`trip-${name}`);
+      if (live.current.scene !== s) return;
+      for (const n of Object.keys(s.regions)) if (n !== name && n !== "table") layer.stir(s.regions[n].id, false, performance.now(), 2600); // everyone looks
+      engine.current!.refresh();
+      // the one that was called goes first
+      const spots = trip?.spots, turns = spots ? [live.current.which, ...spots.keys()].filter((n, i, all) => all.indexOf(n) === i) : [];
+      const going = trip && spots ? { ...trip, spots: spots.map((p, i) => ({ ...p, wait: spots[turns.indexOf(i)].wait })) } : (own ?? trip!);
+      await layer.setOff(name, going, performance.now() - (live.current.still ? 60_000 : 0));
+    } catch { /* it stays where it is */ } finally { away.current = false; setFlying(false); }
+  }, [light]);
+  const take = useCallback((name: string) => { if (name === "rocket") void launch(); else if (name === "tree") shake(); else if (name in TRIPS) void setOff(name); else if (name === "coffee" || name === "kettle" || name === "croissant") void serve(name); else if (TAKES(name)) go(name as Place); }, [go, serve, launch, shake, setOff]);
 
   /* start: picture, clock, weather, address, sound */
   useEffect(() => {
@@ -351,11 +415,9 @@ export default function World() {
         await settled();
         setStatus("ready");
         void travel(); // the address may name something on the table
-        void import("../components/DisplayComponents/TextRevealImage").catch(() => {}); // what the handheld shows first
-        { const face = new Image(); face.src = "/work/varad.webp"; void face.decode().catch(() => {}); }
+        { const face = new Image(); face.src = "/work/varad.webp"; void face.decode().catch(() => {}); for (const w of WORKED_ON) new Image().src = w.shot; }
         for (const next of Object.values(scenery.scenes)) if (!gone) await loadCached(next).catch(() => {}); // so every move starts at once
-        for (const next of [...ITEMS, "sip", "eat", "pour"]) if (!gone) await loadReel(next).catch(() => {});
-        for (const p of PROJECTS) if (!gone) { const picture = new Image(); picture.src = `/work/${p.slug}.webp`; void picture.decode().catch(() => {}); }
+        for (const next of [...ITEMS, "spread", "sip", "eat", "pour"]) if (!gone) await loadReel(next).catch(() => {});
       } catch {
         if (!gone) setStatus("failed");
       }
@@ -424,7 +486,7 @@ export default function World() {
 
   /* a sky that can move is made ready as soon as it is on screen */
   const staged = ready && place === "valley" && !moving && scene?.stage ? scene : null;
-  useEffect(() => { if (!staged) return; const t = setTimeout(() => void rehearse(staged).then((s) => { if (!s) setPlayable(false); }), 700); return () => clearTimeout(t); }, [staged, rehearse]);
+  useEffect(() => { if (!staged) return; const t = setTimeout(() => void rehearse(staged), 2200); return () => clearTimeout(t); }, [staged, rehearse]);
 
   /* the rover talks when it moves: when you point at it, and now and then by itself */
   const roving = ready && place === "valley" && !moving && !flying && showing === "no" && !!scene?.regions.rover, met = hover === "rover";
@@ -453,6 +515,11 @@ export default function World() {
     const r = pictures.current[front]!.getBoundingClientRect(), id = engine.current?.layers[front].touch(((e.clientX - r.left) / r.width) * ART.w, ((e.clientY - r.top) / r.height) * ART.h) ?? 0;
     return id ? Object.entries(live.current.scene?.regions ?? {}).find(([, v]) => v.id === id)?.[0] ?? null : null;
   };
+  /** Of several, the one nearest to the pointer. */
+  const nearest = (e: ReactPointerEvent, name: string) => {
+    const r = pictures.current[front]!.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * ART.w, y = ((e.clientY - r.top) / r.height) * ART.h, far = TRIPS[name].map(([a, b]) => Math.hypot((a - x) / 2, b + 30 - y));
+    return far.indexOf(Math.min(...far));
+  };
   const held = (e: ReactPointerEvent) => { const r = pictures.current[front]!.getBoundingClientRect(); return !!engine.current?.layers[front].holding(((e.clientX - r.left) / r.width) * ART.w, ((e.clientY - r.top) / r.height) * ART.h); };
   const onMove = (e: ReactPointerEvent) => {
     if (drag.current && box.tall && place === "valley") {
@@ -461,7 +528,7 @@ export default function World() {
       if (drag.current.moved) { const half = size.w / box.scale / 2; setLook(Math.min(ART.w - half, Math.max(half, drag.current.look + by / box.scale))); }
       return;
     }
-    if (e.pointerType === "mouse" && (!live.current.busy || live.current.showing === "on")) { const name = nameAt(e); light(live.current.showing === "on" && name !== "rocket" ? null : name); }
+    if (e.pointerType === "mouse" && (!live.current.busy || live.current.showing === "on")) { const name = nameAt(e); if (name && name in TRIPS) setWhich(nearest(e, name)); light(live.current.showing === "on" && name !== "rocket" ? null : name); }
   };
   const onDown = (e: ReactPointerEvent) => { if (e.pointerType !== "mouse") { drag.current = { x: e.clientX, look: -box.left / box.scale + size.w / box.scale / 2, moved: false }; e.currentTarget.setPointerCapture(e.pointerId); } };
   const onUp = (e: ReactPointerEvent) => {
@@ -472,6 +539,7 @@ export default function World() {
     if (wasDrag || live.current.busy) return;
     if (isItem(place)) { if (!held(e)) go("table"); return; } // a press beside it puts it back
     const name = nameAt(e);
+    if (name && name in TRIPS) { const one = nearest(e, name); live.current.which = one; setWhich(one); }
     if (name && TAKES(name)) take(name); else if (name) light(name, e.pointerType === "mouse" ? 0 : 3200);
   };
 
@@ -482,15 +550,13 @@ export default function World() {
     if (on && !ambience.current) ambience.current = createAmbience(listen);
     if (on) void ambience.current?.on(); else ambience.current?.off();
   };
-  const pickHour = (i: number) => {
-    const next = hour === i ? null : i; // a second press goes back to the real time
-    setHour(next);
-    live.current.hour = next;
-    setLight();
-  };
 
-  const shown = (name: string) => name === hover || (place === "valley" && name === "table") || (place === "table" && ITEMS.indexOf(name as Item) >= 0 && ITEMS.indexOf(name as Item) < laid);
+  const pickHour = (id: string) => { const next = TIMES.findIndex((t) => t.id === id); setHour(next); live.current.hour = next; setLight(); };
+  const time = (hour ?? Math.round(ready ? skyAt(now()) : 5)) % 4;
+  const shown = (name: string) => name === hover || (place === "valley" && name === "table" && !(hover && hover in TRIPS)) || (place === "table" && ITEMS.indexOf(name as Item) >= 0 && ITEMS.indexOf(name as Item) < laid);
   const on = sound && heard;
+  useEffect(() => hush(!on), [on]);
+  const act = scene?.stage && place === "valley" && <button type="button" className={`${styles.pill} ${styles.animate}`} disabled={moving || showing === "soon"} aria-busy={showing === "soon"} onClick={() => { if (showing === "on") stopShow(); else void animate(); }}><Glass />{showing === "soon" ? <Loader /> : showing === "on" ? <IconPlayerStopFilled size={16} aria-hidden /> : <IconPlayerPlayFilled size={16} aria-hidden />}{showing === "on" ? "Stop" : showing === "soon" ? "Getting ready" : stuck ? "Try again" : "Animate"}</button>;
   return (
     <main ref={stage} className={styles.stage} data-place={place} data-tall={box.tall} data-ready={ready} data-moving={moving} data-showing={showing === "on"}>
       <h1 className={styles.hidden}>Varad Puranik, designer and developer</h1>
@@ -507,17 +573,17 @@ export default function World() {
                 <canvas ref={(c) => { if (c) panes.current[i].picture = c; }} aria-hidden />
                 <div ref={(d) => { if (d) panes.current[i].veil = d; }} className={styles.veil} />
                 <canvas ref={(c) => { if (c) panes.current[i].hands = c; }} className={styles.hands} aria-hidden />
-                {s && used && ready && !moving && !sipping && above(s.place, s.scene.regions).filter(([name]) => (name === "rocket" ? !flying : showing === "no")).map(([name, x, y]) => (
+                {s && used && ready && !moving && !sipping && above(s.place, s.scene.regions, which).filter(([name]) => (name === "rocket" ? !flying : name in TRIPS ? !flying && name === hover : showing === "no")).map(([name, x, y]) => (
                   <span key={name} className={styles.hint} data-shown={shown(name)} data-lit={name === hover} style={{ left: `${(x / ART.w) * 100}%`, top: `${(y / ART.h) * 100}%` }} aria-hidden><Icon name={ICON[name]} size={place === "valley" ? 3 : 2} />{hint(name, sips, bites)}</span>
                 ))}
                 {/* the same objects for keyboards and screen readers */}
-                {s && used && !isItem(s.place) && Object.entries(s.scene.regions).filter(([name]) => TAKES(name)).map(([name, r]) => <Reach key={name} name={name} label={hint(name, sips, bites)} area={r} disabled={moving || sipping || (name === "rocket" ? flying : showing !== "no")} onLight={light} onTake={take} />)}
+                {s && used && !isItem(s.place) && Object.entries(s.scene.regions).filter(([name]) => TAKES(name)).map(([name, r]) => <Reach key={name} name={name} label={hint(name, sips, bites)} area={r} disabled={moving || sipping || (name === "rocket" || name in TRIPS ? flying : showing !== "no")} onLight={light} onTake={take} />)}
                 {/* the real pages, screens and cards, lying on their things from the start */}
                 {seated.includes(i) && ITEMS.map((name) => {
                   const f = FACE[name], held = inHand === name, live = held && s?.place === name && !moving;
-                  return <div key={name} ref={(d) => { surfaces.current[`${i} ${name}`] = d; }} className={styles.surface} data-held={held} data-live={live} inert={!live} style={{ left: `${(f.x / ART.w) * 100}%`, top: `${(f.y / ART.h) * 100}%`, width: `${(f.w / ART.w) * 100}%`, height: `${(f.h / ART.h) * 100}%` }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}><Surface item={name} /></div>;
+                  return <div key={name} ref={(d) => { surfaces.current[`${i} ${name}`] = d; }} className={styles.surface} data-held={held} data-live={live} inert={!live} style={{ left: `${(f.x / ART.w) * 100}%`, top: `${(f.y / ART.h) * 100}%`, width: `${(f.w / ART.w) * 100}%`, height: `${(f.h / ART.h) * 100}%` }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}><Surface item={name} view={view ?? "valley"} live={live} bench={bench} /></div>;
                 })}
-                {s && used && isItem(s.place) && content && <Beside item={s.place} frames={content} tall={b.tall} part={b.tall ? "picture" : undefined} />}
+                {s && used && isItem(s.place) && content && <Beside item={s.place} view={view ?? "valley"} frames={content} tall={b.tall} part={b.tall ? "picture" : undefined} />}
               </div>
             </div>
           </div>
@@ -534,23 +600,25 @@ export default function World() {
           {ITEMS.map((name) => <button key={name} type="button" onClick={() => go(name)}><Icon name={ICON[name]} />{HINTS[name]}</button>)}
         </nav>
       )}
-      {isItem(place) && content && box.tall && !moving && <div className={styles.words} style={{ top: `calc(56px + ${box.height}px)` }}><Beside item={place} frames={content} tall part="words" /></div>}
+      {isItem(place) && content && box.tall && !moving && <div className={styles.words} style={{ top: `calc(56px + ${box.height}px)` }}><Beside item={place} view={view ?? "valley"} frames={content} tall part="words" /></div>}
 
-      {place !== "valley" && !moving && !sipping && <button type="button" className={`${styles.plain} ${styles.leave}`} onClick={() => go(place === "table" ? "valley" : "table")}><Icon name={place === "table" ? "chair" : "back"} />{place === "table" ? "Stand up" : "Back to the table"}</button>}
-      <button type="button" data-sound className={styles.sound} aria-pressed={on} aria-label="Sound" title={on ? "Turn sound off" : "Turn sound on"} onClick={toggleSound}><Speaker on={on} /></button>
-      {!(view && VIEWS[view].timeless) && <div className={styles.hours} role="group" aria-label="Time of day">
-        {HOURS.map((name, i) => <button key={name} type="button" aria-pressed={hour === i} onClick={() => pickHour(i)}><Icon name={name.toLowerCase() as "dawn" | "day" | "dusk" | "night"} />{name}</button>)}
-      </div>}
-      {!isItem(place) && !(box.tall && place === "table") && (
-        <div className={`${styles.hours} ${styles.views}`} role="group" aria-label="Scenery">
-          {(Object.keys(VIEWS) as View[]).filter((v) => !VIEWS[v].of).map((v) => <button key={v} type="button" disabled={moving} aria-pressed={!!view && (VIEWS[view].of ?? view) === v} aria-label={VIEWS[v].name} title={VIEWS[v].name} onPointerEnter={() => void loadCached(VIEWS[v].scenes[base(place)]).catch(() => {})} onClick={() => { if (!view || VIEWS[view].of !== v) void change(v); }}><Icon name={VIEWS[v].icon} /><span>{VIEWS[v].name}</span></button>)}
-        </div>
-      )}
-      {/* a scenery that comes in more than one version */}
-      {view && !isItem(place) && !(box.tall && place === "table") && versions(view).length > 1 && (
-        <div className={`${styles.hours} ${styles.versions}`} role="group" aria-label={`Versions of ${VIEWS[VIEWS[view].of ?? view].name}`}>
-          {versions(view).map((v, i) => <button key={v} type="button" disabled={moving} aria-pressed={view === v} onPointerEnter={() => void loadCached(VIEWS[v].scenes[base(place)]).catch(() => {})} onClick={() => void change(v)}><Icon name={VIEWS[v].icon} />Version {i + 1}</button>)}
-          {scene?.stage && playable && place === "valley" && <button type="button" className={styles.animate} disabled={moving || showing === "soon"} aria-busy={showing === "soon"} onClick={() => { if (showing === "on") stopShow(); else void animate(); }}>{showing === "soon" ? <Loader /> : <Icon name={showing === "on" ? "stop" : "play"} />}{showing === "on" ? "Stop" : showing === "soon" ? "Getting ready" : "Animate"}</button>}
+      {place === "work" && content && !box.tall && !moving && <Arrows top={box.top + 400 * box.scale} reach={506 * box.scale} />}
+      {place !== "valley" && !moving && !sipping && <button type="button" className={`${styles.pill} ${styles.leave}`} onClick={() => go(place === "table" ? "valley" : "table")}><Glass />{place === "table" ? <IconArmchair size={18} stroke={1.8} aria-hidden /> : <IconArrowLeft size={18} stroke={2} aria-hidden />}{place === "table" ? "Stand up" : "Back to the table"}</button>}
+      <div className={styles.tools}>{act}<button type="button" data-sound className={`${styles.pill} ${styles.sound}`} aria-pressed={on} aria-label="Sound" title={on ? "Turn sound off" : "Turn sound on"} onClick={toggleSound}><Glass />{on ? <IconVolume size={20} stroke={1.8} aria-hidden /> : <IconVolumeOff size={20} stroke={1.8} aria-hidden />}</button></div>
+      {ready && view && !isItem(place) && !(box.tall && place === "table") && (
+        <div className={styles.corner}>
+          {/* the worlds, and along the top right of them the time of day; out in space there is none, so it only goes quiet */}
+          <div className={styles.dial}>
+            <Dial quarter label="Time of day" stops={TIMES} value={TIMES[time].id} off={VIEWS[view].timeless} onPick={pickHour} />
+            <Dial label="World" stops={WORLDS} value={view} note={VIEWS[view].timeless ? undefined : TIMES[time].name} onNear={(v) => warmUp(v as View)} onPick={(v) => pickView(v as View)} />
+          </div>
+          {/* a scenery that comes in more than one version */}
+          {versions(view).length > 1 && (
+            <div className={styles.choice} role="group" aria-label={`Versions of ${VIEWS[VIEWS[view].of ?? view].name}`}>
+              <Glass />
+              {versions(view).map((v, i) => <button key={v} type="button" disabled={moving} aria-pressed={view === v} onPointerEnter={() => warmUp(v)} onClick={() => pickView(v)}>Version {i + 1}</button>)}
+            </div>
+          )}
         </div>
       )}
       {status === "failed" && <p className={styles.notice} role="alert">This view couldn’t be loaded. Check your connection, then reload the page.</p>}

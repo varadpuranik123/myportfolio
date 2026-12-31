@@ -1,15 +1,20 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { memo, useCallback, useEffect, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
+import { memo, useCallback, useEffect, useRef, useSyncExternalStore, type ComponentType, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { machine, type Button, type Machine } from "./arcade";
+import { AboutWords, Book, Resume, Timeline, type Desk as Bench } from "./Book";
 import type { Rect } from "./engine";
 import { ART } from "./fit";
-import { Icon, type IconName } from "./Icon";
+import { GAMES } from "./games";
+import { Glass } from "./Glass";
+import { Icon } from "./Icon";
 import { LINKS, TITLES, type Item } from "./places";
-import { PROJECTS, type Project } from "./projects";
+import type { View } from "./views";
 import styles from "./world.module.css";
 
-type Props = { frames: Record<string, Rect>; tall: boolean; part?: "picture" | "words" };
+type Props = { frames: Record<string, Rect>; tall: boolean; view: View; part?: "picture" | "words" };
 
 /** Puts real content exactly onto a painted page, card or screen. */
 function At({ frame, className = "", hug = false, children }: { frame: Rect; className?: string; /** Only as tall as what it holds. */ hug?: boolean; children: ReactNode }) {
@@ -19,42 +24,21 @@ function At({ frame, className = "", hug = false, children }: { frame: Rect; cla
 /** On narrow screens the words leave the picture and sit below it on the same paper. */
 const Sheet = ({ children }: { children: ReactNode }) => <div className={styles.sheet}>{children}</div>;
 
-/* which project or toy is showing, shared by the picture and the words */
+/* which toy is showing, shared by the picture and the words */
 function counter(start = 0) {
   let n = start;
   const heard = new Set<() => void>();
   return { get: () => n, set: (v: number) => { n = v; heard.forEach((f) => f()); }, on: (f: () => void) => { heard.add(f); return () => { heard.delete(f); }; } };
 }
-const LIST = -1; // no project open yet: the laptop shows them all
-const project = counter(LIST), board = counter(), toy = counter(), pointed = counter();
+const toy = counter();
 const useCount = (c: ReturnType<typeof counter>) => useSyncExternalStore(c.on, c.get, c.get);
-/** Real keys, while something is in your hands. A key that is dealt with goes no further. */
-function useKeys(on: boolean, keys: (key: string) => boolean) {
-  useEffect(() => {
-    if (!on) return;
-    const press = (e: KeyboardEvent) => { if (!e.metaKey && !e.ctrlKey && !e.altKey && keys(e.key)) { e.preventDefault(); e.stopImmediatePropagation(); } };
-    addEventListener("keydown", press, { capture: true });
-    return () => removeEventListener("keydown", press, { capture: true });
-  }, [on, keys]);
-}
-/** Back and forward through a few things, with where you are in between. */
-function Stepper({ label, name, at, of, onBack, onNext, what }: { label: string; name: string; at: number; of: number; onBack: () => void; onNext: () => void; what: string }) {
-  return (
-    <div className={styles.stepper} role="group" aria-label={label}>
-      <button type="button" disabled={at === 0} onClick={onBack} aria-label={`Previous ${what}`}><Icon name="left" /></button>
-      <p aria-live="polite"><strong>{name}</strong><span>{at + 1} of {of}</span></p>
-      <button type="button" disabled={at === of - 1} onClick={onNext} aria-label={`Next ${what}`}><Icon name="right" /></button>
-    </div>
-  );
-}
-const Key = ({ frame, label, onPress, round }: { frame: Rect; label: string; onPress: () => void; round?: boolean }) => <At frame={frame}><button type="button" className={styles.key} data-round={round} aria-label={label} title={label} onClick={onPress} /></At>;
 
 /** What is really on each thing. It is there from the start, lying on the table, and comes up with it. */
-export const Surface = memo(function Surface({ item }: { item: Item }) {
+export const Surface = memo(function Surface({ item, view, live, bench }: { item: Item; view: View; /** In your hands, and still. */ live: boolean; bench: Bench }) {
   switch (item) {
     case "work": return <Desk />;
-    case "about": return <Pages />;
-    case "play": return <Lcd />;
+    case "about": return <Book live={live} bench={bench} />;
+    case "play": return <Lcd key={view} view={view} live={live} />;
     case "hello": return <Card />;
   }
 });
@@ -63,165 +47,121 @@ export function Beside({ item, ...props }: Props & { item: Item }) {
   switch (item) {
     case "work": return <Work {...props} />;
     case "play": return <Play {...props} />;
-    case "about": return props.part === "words" ? <Sheet><AboutWords /></Sheet> : null;
+    case "about": return props.part === "words" ? <Sheet><AboutWords /><Resume /><h2>What I work on</h2><Timeline /></Sheet> : null;
     case "hello": return props.part === "words" ? <Sheet><Message /><Address /></Sheet> : null;
   }
 }
 
-/* ---------- the laptop ---------- */
-const KIND: Record<string, IconName> = { App: "app", Website: "site" };
-const FACT: Record<string, IconName> = { "My part": "pen", "Made with": "tool", Where: "pin", For: "person" };
-const open = (i: number) => { board.set(0); pointed.set(i); project.set(i); };
-const closeProject = () => { board.set(0); project.set(LIST); };
-
-const point = (by: number) => pointed.set((pointed.get() + by + PROJECTS.length) % PROJECTS.length);
-
-/** The laptop's screen: every project at a glance, or one of them. */
+/* ---------- the laptop: experiments ---------- */
+/** off: built, but not shown for now. The arrows come by themselves once there are two or more to show. */
+const TOYS: { name: string; Toy: ComponentType; zoom: number; off?: boolean }[] = [
+  { name: "Cards that make room", Toy: dynamic(() => import("../components/DisplayComponents/TextRevealImage"), { ssr: false }), zoom: 1.02, off: true },
+  { name: "Posters", Toy: dynamic(() => import("../components/DisplayComponents/InteractiveCard"), { ssr: false }), zoom: 1.4, off: true },
+  { name: "A button with weight", Toy: dynamic(() => import("../components/DisplayComponents/InteractiveButton"), { ssr: false }), zoom: 1.4, off: true },
+  { name: "Status line", Toy: dynamic(() => import("../components/DisplayComponents/TextAnimation"), { ssr: false }), zoom: 2.2, off: true },
+];
+const READY = TOYS.filter((t) => !t.off), SHOWN = READY.length + 1; // the last stop: what is not ready yet
+const turn = (by: number) => toy.set((toy.get() + by + SHOWN) % SHOWN);
 function Desk() {
-  const at = useCount(project), here = useCount(pointed), n = useCount(board);
-  if (at !== LIST) {
-    const p = PROJECTS[at], shown = n > 0 ? p.screens[n - 1] : null;
-    return (
-      <div className={styles.screen}>
-        {/* eslint-disable-next-line @next/next/no-img-element -- already sized and compressed */}
-        <img key={shown?.src ?? p.slug} src={shown?.src ?? `/work/${p.slug}.webp`} alt={`${p.name}: ${shown?.name ?? "overview"}`} data-board={!!shown && p.kind === "App"} />
-      </div>
-    );
-  }
+  const at = useCount(toy), one = READY[at];
   return (
     <div className={styles.desk}>
-      <p><Icon name="laptop" /> {TITLES.work}</p>
-      <ul>
-        {PROJECTS.map((p, i) => (
-          <li key={p.slug}>
-            <button type="button" tabIndex={-1} aria-hidden data-here={i === here} onPointerEnter={() => pointed.set(i)} onClick={() => open(i)}>
-              {/* eslint-disable-next-line @next/next/no-img-element -- already sized and compressed */}
-              <img src={`/work/${p.slug}.webp`} alt="" />
-              <span><Icon name={KIND[p.kind]} />{p.name}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <p><Icon name="flask" />{one?.name ?? TITLES.work}{SHOWN > 1 && <span>{at + 1}/{SHOWN}</span>}</p>
+      <div className={styles.bench}>
+        {one ? <div key={at} style={{ zoom: `calc(var(--s) / 1px * ${one.zoom * 1.35})` }}><one.Toy /></div> : (
+          <div className={styles.soon}><Icon name="flask" /><strong>More experiments are coming</strong><i aria-hidden /><span>They are getting ready</span></div>
+        )}
+      </div>
     </div>
   );
 }
-function Work(props: Props) {
-  const at = useCount(project);
-  return at === LIST ? <AllWork {...props} /> : <OneWork p={PROJECTS[at]} at={at} {...props} />;
-}
-/** First, the list. */
-function AllWork({ frames, tall, part }: Props) {
-  const here = useCount(pointed);
-  const keys = useCallback((key: string) => {
-    if (key === "ArrowRight" || key === "ArrowDown") point(1); else if (key === "ArrowLeft" || key === "ArrowUp") point(-1); else return false;
-    return true;
+/** One on each side of the laptop, to go through the experiments. */
+export function Arrows({ top, reach }: { /** The middle of the screen. */ top: number; /** Half as wide as it is. */ reach: number }) {
+  useEffect(() => {
+    const press = (e: KeyboardEvent) => { if (e.key === "ArrowRight") turn(1); else if (e.key === "ArrowLeft") turn(-1); else return; e.preventDefault(); };
+    addEventListener("keydown", press);
+    return () => removeEventListener("keydown", press);
   }, []);
-  useKeys(part !== "words", keys);
-  const board = (
-    <>
-      <Key frame={frames.left} label="Previous project" onPress={() => point(-1)} />
-      <Key frame={frames.right} label="Next project" onPress={() => point(1)} />
-      <Key frame={frames.enter} label="Open this project" onPress={() => open(here)} />
-    </>
-  );
-  const words = (
-    <>
-      <h2>{TITLES.work}</h2>
-      <p>Pick a project to see its screens.</p>
-      <ul className={styles.list}>
-        {PROJECTS.map((p, i) => <li key={p.slug}><button type="button" data-here={i === here} onPointerEnter={() => pointed.set(i)} onFocus={() => pointed.set(i)} onClick={() => open(i)}><Icon name={KIND[p.kind]} /><span><strong>{p.name}</strong>{p.kind}, {p.screens.length} screens</span><Icon name="right" /></button></li>)}
-      </ul>
-    </>
-  );
-  if (tall) return part === "picture" ? board : <Sheet>{words}</Sheet>;
-  return <>{board}<At frame={frames.card} className={styles.card} hug>{words}</At></>;
+  if (SHOWN < 2) return null;
+  const side = (by: -1 | 1) => <button type="button" className={`${styles.pill} ${styles.arrow}`} style={{ top, [by < 0 ? "left" : "right"]: `max(14px, calc(50% - ${reach + 112}px))` }} aria-label={by < 0 ? "Previous experiment" : "Next experiment"} onClick={() => turn(by)}><Glass />{by < 0 ? <IconChevronLeft size={26} stroke={2} aria-hidden /> : <IconChevronRight size={26} stroke={2} aria-hidden />}</button>;
+  return <>{side(-1)}{side(1)}</>;
 }
-/** Then one of them, screen by screen. */
-function OneWork({ p, at, frames, tall, part }: Props & { p: Project; at: number }) {
-  const n = useCount(board), boards = p.screens, shown = n > 0 ? boards[n - 1] : null, next = (at + 1) % PROJECTS.length;
-  const step = useCallback((by: number) => board.set(Math.min(boards.length, Math.max(0, board.get() + by))), [boards.length]);
-  const keys = useCallback((key: string) => {
-    if (key === "ArrowRight") step(1); else if (key === "ArrowLeft") step(-1); else if (key === "Escape") closeProject(); else return false;
-    return true;
-  }, [step]);
-  useKeys(part !== "words", keys);
-  useEffect(() => { for (const b of [boards[n], boards[n + 1]]) if (b) new Image().src = b.src; }, [boards, n]); // the next ones, ready in time
-  const press = (
-    <>
-      <Key frame={frames.left} label="Previous screen" onPress={() => step(-1)} />
-      <Key frame={frames.right} label="Next screen" onPress={() => step(1)} />
-      <Key frame={frames.esc} label="Back to all projects" onPress={closeProject} />
-    </>
-  );
-  const words = (
-    <>
-      <button type="button" className={styles.up} onClick={closeProject}><Icon name="back" />All projects</button>
-      <h2>{p.name}</h2>
-      <p>{p.line}</p>
-      <dl>{p.facts.map(([k, v]) => <div key={k}><dt><Icon name={FACT[k]} />{k}</dt><dd>{v}</dd></div>)}</dl>
-      <Stepper label="Screens" what="screen" name={shown?.name ?? "Overview"} at={n} of={boards.length + 1} onBack={() => step(-1)} onNext={() => step(1)} />
-      {p.link && <a className={styles.main} href={p.link} target="_blank" rel="noopener noreferrer">See it live<Icon name="out" /></a>}
-      <button type="button" className={styles.after} onClick={() => open(next)}><span>Next project<strong>{PROJECTS[next].name}</strong></span><Icon name="right" /></button>
-    </>
-  );
-  if (tall) return part === "picture" ? press : <Sheet>{words}</Sheet>;
-  return <>{press}<At frame={frames.card} className={styles.card} hug>{words}</At></>;
-}
-/* ---------- the notebook ---------- */
-const AboutWords = () => (
-  <>
-    <h2>I like to finish what I design</h2>
-    <p>I work in Figma and in code, so what gets approved is what goes live.</p>
-    <h3><Icon name="pin" />Where I’ve worked</h3>
-    <p>Inddev, UI/UX design intern, November 2024 to September 2025. I designed their app for astrologers and looked after its design system.</p>
-    <a className={styles.main} href={LINKS.resume} target="_blank" rel="noopener noreferrer"><Icon name="file" />Read my resume<Icon name="out" /></a>
-  </>
-);
-const Pages = () => (
-  <div className={styles.pages}>
-    <figure className={styles.photo}>
-      {/* eslint-disable-next-line @next/next/no-img-element -- already sized and compressed */}
-      <img src="/work/varad.webp" alt="A pixel portrait of Varad in a winter hat, with skis" />
-      <figcaption>Varad Puranik</figcaption>
-    </figure>
-    <div><AboutWords /></div>
-  </div>
-);
-
-/* ---------- the handheld ---------- */
-const TOYS = [
-  { name: "Cards that make room", line: "Touch the pile and the cards step aside.", Toy: dynamic(() => import("../components/DisplayComponents/TextRevealImage"), { ssr: false }), zoom: 1.02 },
-  { name: "Posters", line: "Touch a poster to pull it out.", Toy: dynamic(() => import("../components/DisplayComponents/InteractiveCard"), { ssr: false }), zoom: 1.4 },
-  { name: "A button with weight", line: "Touch it, then press it down.", Toy: dynamic(() => import("../components/DisplayComponents/InteractiveButton"), { ssr: false }), zoom: 1.4 },
-  { name: "Status line", line: "Two lines sharing one small space.", Toy: dynamic(() => import("../components/DisplayComponents/TextAnimation"), { ssr: false }), zoom: 2.2 },
-];
-const turn = (by: number) => toy.set((toy.get() + by + TOYS.length) % TOYS.length);
-function Lcd() {
-  const at = useCount(toy), { Toy, zoom } = TOYS[at];
-  return <div className={styles.lcd}><div key={at} style={{ zoom: `calc(var(--s) / 1px * ${zoom * 0.8})` }}><Toy /></div></div>;
-}
-function Play({ frames, tall, part }: Props) {
+/** On a phone the words and the arrows are under the picture. */
+function Work({ part }: Props) {
   const at = useCount(toy);
-  const keys = useCallback((key: string) => { if (key === "ArrowRight" || key === "ArrowDown") turn(1); else if (key === "ArrowLeft" || key === "ArrowUp") turn(-1); else return false; return true; }, []);
-  useKeys(part !== "words", keys);
-  const console = (
+  if (part !== "words") return null;
+  return (
+    <Sheet>
+      <h2>{READY[at]?.name ?? "More experiments are coming"}</h2>
+      <p>{READY[at] ? "Try it on the laptop." : "They are getting ready."}</p>
+      {SHOWN > 1 && <div className={styles.step}><button type="button" aria-label="Previous experiment" onClick={() => turn(-1)}><IconChevronLeft size={24} aria-hidden /></button><span>{at + 1}/{SHOWN}</span><button type="button" aria-label="Next experiment" onClick={() => turn(1)}><IconChevronRight size={24} aria-hidden /></button></div>}
+    </Sheet>
+  );
+}
+
+/* ---------- the handheld: a game for every world ---------- */
+/** The one in your hands, if any. */
+const inHand: { machine: Machine | null } = { machine: null };
+function Lcd({ view, live }: { view: View; live: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null), own = useRef<Machine | null>(null);
+  useEffect(() => { const m = (own.current = machine(canvas.current!, GAMES[view])); return () => { m.destroy(); own.current = null; }; }, [view]);
+  useEffect(() => {
+    const m = own.current;
+    if (!live || !m) return;
+    inHand.machine = m; m.play(true);
+    return () => { m.play(false); if (inHand.machine === m) inHand.machine = null; };
+  }, [live, view]);
+  return <div className={styles.lcd}><canvas ref={canvas} role="img" aria-label={`${GAMES[view].name}, a small game`} /></div>;
+}
+const KEYS: Record<string, Button> = { w: "up", arrowup: "up", a: "left", arrowleft: "left", s: "down", arrowdown: "down", d: "right", arrowright: "right", " ": "a", j: "b" };
+const CAPS: Record<Button, string> = { up: "W", left: "A", down: "S", right: "D", a: "Space", b: "J" };
+const PADS: Record<Button, string> = { up: "Up", left: "Left", down: "Down", right: "Right", a: "A", b: "B" };
+/** A real button under the painted one: held for as long as a finger is on it. */
+function Push({ frame, button, round }: { frame: Rect; button: Button; round?: boolean }) {
+  const letGo = () => inHand.machine?.release(button);
+  return <At frame={frame}><button type="button" tabIndex={-1} className={styles.key} data-round={round} aria-label={PADS[button]} onPointerDown={(e: PointerEvent<HTMLButtonElement>) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); inHand.machine?.press(button, true); }} onPointerUp={letGo} onPointerCancel={letGo} onContextMenu={(e) => e.preventDefault()} /></At>;
+}
+function Play({ frames, tall, view, part }: Props) {
+  const game = GAMES[view], on = part !== "words";
+  const press = useCallback((e: KeyboardEvent) => {
+    const key = e.key.toLowerCase(), button = KEYS[key];
+    if ((!button && key !== "r") || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (key === " " && (e.target as Element).matches?.("button:focus-visible, a:focus-visible")) return; // for whoever gets around with the Tab key
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!button) { if (e.type === "keydown" && !e.repeat) inHand.machine?.restart(); } else if (e.type === "keydown") inHand.machine?.press(button); else inHand.machine?.release(button);
+  }, []);
+  useEffect(() => {
+    if (!on) return;
+    const all = () => (Object.keys(CAPS) as Button[]).forEach((b) => inHand.machine?.release(b)), events = new AbortController(), o = { capture: true, signal: events.signal };
+    addEventListener("keydown", press, o); addEventListener("keyup", press, o); addEventListener("blur", all, o);
+    // what was clicked lets go, so the space bar belongs to the game
+    const free = () => { const el = document.activeElement; if (el instanceof HTMLElement && el !== document.body) el.blur(); };
+    free(); addEventListener("click", (e) => { if (e.detail) free(); }, { signal: events.signal });
+    return () => events.abort();
+  }, [on, press]);
+  // the cross is one painted piece; each arm is a button
+  const x = frames.next.x, y = frames.back.y + frames.back.h / 2, half = 36, arm = frames.back.w - half + 4;
+  const pads = (
     <>
-      <Key frame={frames.back} label="Previous experiment" onPress={() => turn(-1)} />
-      <Key frame={frames.next} label="Next experiment" onPress={() => turn(1)} />
-      {!tall && <><Key round frame={frames.a} label="Next experiment" onPress={() => turn(1)} /><Key round frame={frames.b} label="Previous experiment" onPress={() => turn(-1)} /></>}
+      <Push button="left" frame={{ x: x - half - arm, y: y - half, w: arm, h: 2 * half }} /><Push button="right" frame={{ x: x + half, y: y - half, w: arm, h: 2 * half }} />
+      <Push button="up" frame={{ x: x - half, y: y - half - arm, w: 2 * half, h: arm }} /><Push button="down" frame={{ x: x - half, y: y + half, w: 2 * half, h: arm }} />
+      <Push button="a" round frame={frames.a} /><Push button="b" round frame={frames.b} />
     </>
   );
   const words = (
     <>
-      <h2>{TITLES.play}</h2>
-      <p>Small things I made to see how they feel. Try them on the screen.</p>
-      <ul className={styles.list}>
-        {TOYS.map((t, i) => <li key={t.name}><button type="button" aria-pressed={i === at} data-here={i === at} onClick={() => toy.set(i)}><Icon name={i === at ? "game" : "spark"} /><span><strong>{t.name}</strong>{t.line}</span></button></li>)}
-      </ul>
+      <h2>{game.name}</h2>
+      <p>{game.goal}</p>
+      <dl className={styles.controls}>
+        {[...game.keys, ...(game.keys.some(([b]) => b.includes("a")) ? [] : [[["a"], "Start"] as [Button[], string]])].map(([buttons, does]) => <div key={does}><dt>{does}</dt><dd>{buttons.map((b) => <kbd key={b}>{tall ? PADS[b] : CAPS[b]}</kbd>)}</dd></div>)}
+        {!tall && <div><dt>Restart</dt><dd><kbd>R</kbd></dd></div>}
+      </dl>
+      <p className={styles.small}>{tall ? "Use the buttons on the Game Boy." : "Or press the buttons on the Game Boy. The arrow keys work too."}</p>
+      <p className={styles.small}>Change the wallpaper for another game.</p>
     </>
   );
-  if (tall) return part === "picture" ? console : <Sheet>{words}</Sheet>;
-  return <>{console}<At frame={frames.card} className={styles.card} hug>{words}</At></>;
+  if (tall) return part === "picture" ? pads : <Sheet>{words}</Sheet>;
+  return <>{pads}<At frame={frames.card} className={styles.panel} hug><Glass radius={28} bezel={34} power={60} blur={5} clear={0.52} /><div className={styles.card}>{words}</div></At></>;
 }
 
 /* ---------- the postcard ---------- */

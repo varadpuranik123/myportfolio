@@ -5,7 +5,7 @@ export type Layout = { scale: number; left: number; top: number; height: number;
 
 /** On narrow screens each scene shows its best part above the words: x, width, y, height in picture pixels. */
 const CLOSE: Record<Exclude<Place, "valley">, [number, number, number, number]> = {
-  table: [168, 1236, 28, 690], work: [176, 768, 104, 740], about: [254, 1028, 56, 750], play: [232, 668, 50, 800], hello: [324, 888, 120, 624],
+  table: [168, 1236, 28, 690], work: [216, 1104, 34, 800], about: [254, 1028, 56, 750], play: [232, 668, 50, 800], hello: [324, 888, 120, 624],
 };
 
 /** Fits a scene to the window: always edge to edge, never a bar at the sides. look is the column a phone centres on. */

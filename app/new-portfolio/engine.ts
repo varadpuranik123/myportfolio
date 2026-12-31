@@ -4,7 +4,7 @@
  * layer says which object a pixel belongs to, and small frames bring the animals,
  * the train and the coffee cup to life.
  */
-import type { Collision, Stage } from "./collision";
+import type { Act } from "./acts";
 import { TRIP, drawDust, drawFar, drawFire, tripAt } from "./rocket";
 
 type PaletteData = { colors: string; cycles: [lo: number, count: number, speed: number][] };
@@ -14,22 +14,32 @@ type Sprite = Rect & {
   name: string; id: number; n: number; at: number; fps: number; rest: number[];
   /** What it does when pointed at. */
   enter?: number[]; loop?: number[]; leave?: number[]; act?: number;
-  cross?: { from: number; to: number; secs: number; wait: number }; drift?: { x: number; y: number; secs: number }; mirrored?: boolean; hug?: boolean;
+  cross?: { from: number; to: number; secs: number; wait: number }; drift?: { x: number; y: number; secs: number }; mirrored?: boolean; hug?: boolean; /** Seen behind whatever stands near. */ far?: boolean;
+  /** It follows this way for ever: step by step where it is and how large, then out of sight for a while. fast = the frames for when it is hurried. */
+  route?: { fps: number; gone: number; from?: number; path: [x: number, y: number, size: number][]; fast?: number[] };
 };
 type Mirror = { meet: number; peak: number; curve: number; bend: number };
 type Ramp = { lo: number; n: number };
-type SceneFile = { /** Steps back into the dark, not into white, behind whatever you hold. */ dark?: boolean; steam?: Ramp; /** The lightest white of the scene, whatever the hour. */ white: number; quads?: Record<string, number[]>; width: number; height: number; base: PaletteData; over: PaletteData; regions?: Record<string, Region>; frames?: Record<string, Rect>; sprites?: Sprite[]; mirror?: Mirror; /** A sky that can be set in motion. */ stage?: Stage };
+/** What a moving world needs to know; the rest depends on which world it is. sky marks the dots it paints itself. */
+export type Stage = { kind?: "clash" | "valley"; sky: number | number[] };
+/** A tree that can be shaken: where it is rooted, the colours of its petals, and how low they can fall, every 16 columns. */
+type Tree = { id: number; root: [number, number]; petals: Ramp; ground: number[] };
+type SceneFile = { /** Steps back into the dark, not into white, behind whatever you hold. */ dark?: boolean; steam?: Ramp; /** The lightest white of the scene, whatever the hour. */ white: number; quads?: Record<string, number[]>; width: number; height: number; base: PaletteData; over: PaletteData; regions?: Record<string, Region>; frames?: Record<string, Rect>; sprites?: Sprite[]; mirror?: Mirror; /** A world that can be set in motion. */ stage?: Stage; /** The number of what stands near and is nothing in particular. */ still?: number; tree?: Tree; /** The ways things go when they are clicked. */ trips?: Record<string, Path> };
 type Shot = Rect & { at: number; k: number };
 /** Frames of one thing on the move. k is how much each is enlarged. */
 type Frames<T> = T & { sprites: Shot[]; data: Uint8Array };
 export type Lift = Frames<{ frames: Record<string, Rect>; /** Where its page lies, frame by frame. */ quads: number[][] }>;
 export type Sip = Frames<{ lift: number; tip: number; back: number; sips: number; steps: number[] }>;
 export type Pour = Frames<{ move: number; tip: number }>;
+/** Something that sets off when it is clicked, and comes back to where it was. of = its name in the scene. */
+export type Trip = Frames<{ of: string; fps: number; /** The same trip made by several, each in its own place and time. */ spots?: { of: string; dx: number; dy: number; size: number; wait: number }[] }>;
+/** The same, for something that only needs its own frames: which one, how far from its place, and how large, step by step. */
+export type Path = { fps: number; path: [frame: number, dx: number, dy: number, size: number][] };
 export type Eat = Frames<{ back: number; go: number; down: number; up: number; mouth: number; in: number; out: number; surface: number[] }>;
 type Palette = { colors: Uint8Array; cycles: Float32Array };
 export type Scene = {
   width: number; height: number; base: Uint8Array; over: Uint8Array; map: Uint8Array | null; palettes: [Palette, Palette];
-  regions: Record<string, Region>; frames: Record<string, Rect>; sprites: Sprite[]; cells: Uint8Array | null; mirror: Mirror | null; steam: Ramp | null; dark: boolean; white: number; quads: Record<string, number[]>; stage: Stage | null;
+  regions: Record<string, Region>; frames: Record<string, Rect>; sprites: Sprite[]; cells: Uint8Array | null; mirror: Mirror | null; steam: Ramp | null; dark: boolean; white: number; quads: Record<string, number[]>; stage: Stage | null; /** Which numbers the moving world paints. */ open: Set<number>; tree: Tree | null; still: number; trips: Record<string, Path>;
   /** Pixels that change by themselves, and the pixels of each object. */
   live: Uint32Array; parts: Map<number, Uint32Array>;
 };
@@ -38,7 +48,7 @@ export type Air = { rain: number; petals: number; floor: number; /** Shooting st
 
 /** A 4 by 4 order for thinning a thing out dot by dot. */
 const FADE = [0.5, 8.5, 2.5, 10.5, 12.5, 4.5, 14.5, 6.5, 3.5, 11.5, 1.5, 9.5, 15.5, 7.5, 13.5, 5.5].map((v) => v / 16);
-const ART_W = 1536, ART_H = 864, HOURS = 4, PAINT_MS = 1000 / 30, ABOVE = new Set([2, 8]);
+const HOURS = 4, PAINT_MS = 1000 / 30, ABOVE = new Set([2, 8]);
 const bytes = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 const pack = (r: number, g: number, b: number) => (255 << 24) | (Math.min(255, b) << 16) | (Math.min(255, g) << 8) | Math.min(255, r);
 
@@ -61,13 +71,13 @@ async function loadScene(name: string): Promise<Scene> {
   const cells = file.sprites ? new Uint8Array(await unpack(`${name}-sprites.bin`)) : null;
   const base = new Uint8Array(pixels, 0, size), over = new Uint8Array(pixels, size, size), map = pixels.byteLength >= size * 3 ? new Uint8Array(pixels, size * 2, size) : null;
   const palettes: [Palette, Palette] = [readPalette(file.base), readPalette(file.over)], turns = palettes[0].cycles;
-  const live: number[] = [], parts = new Map<number, number[]>();
+  const open = new Set([file.stage?.sky ?? []].flat()), live: number[] = [], parts = new Map<number, number[]>();
   for (let i = 0; i < size; i++) {
     if (over[i] || turns[base[i] * 3 + 1]) live.push(i);
     const id = map?.[i];
-    if (id && !ABOVE.has(id) && id !== file.stage?.sky) { const list = parts.get(id); if (list) list.push(i); else parts.set(id, [i]); }
+    if (id && !ABOVE.has(id) && !open.has(id) && id !== file.still) { const list = parts.get(id); if (list) list.push(i); else parts.set(id, [i]); }
   }
-  return { width, height, base, over, map, palettes, regions: file.regions ?? {}, frames: file.frames ?? {}, sprites: file.sprites ?? [], cells, mirror: file.mirror ?? null, steam: file.steam ?? null, dark: file.dark ?? false, white: file.white, quads: file.quads ?? {}, stage: file.stage ?? null, live: Uint32Array.from(live), parts: new Map([...parts].map(([k, v]) => [k, Uint32Array.from(v)])) };
+  return { width, height, base, over, map, palettes, regions: file.regions ?? {}, frames: file.frames ?? {}, sprites: file.sprites ?? [], cells, mirror: file.mirror ?? null, steam: file.steam ?? null, dark: file.dark ?? false, white: file.white, quads: file.quads ?? {}, stage: file.stage ?? null, open, tree: file.tree ?? null, still: file.still ?? -1, trips: file.trips ?? {}, live: Uint32Array.from(live), parts: new Map([...parts].map(([k, v]) => [k, Uint32Array.from(v)])) };
 }
 
 /** This moment's 256 colours, as rows of r, g, b, a. */
@@ -113,14 +123,15 @@ type Cup = { fill: number; /** Bites taken from the croissant, up to four. */ bi
 const LIFT_FPS = 30;
 /** For its first few frames a thing is still among the others on the table. */
 const UNDER = 4;
-type Held = { name: string; reel: Lift; start: number; down: boolean; done: () => void };
+type Held = { name: string; reel: Lift; /** What it looks like now, once it has been opened. */ open?: Lift; start: number; down: boolean; done: () => void };
 type Drinking = { reel: Sip; sip: number; start: number; done: () => void };
 /** A croissant on its way round: which frame to show at each step, and when the bite happens. */
 type Eating = { reel: Eat; steps: { i: number; cut?: number }[]; bite: number; to: number; start: number; done: () => void };
 const EAT_FPS = 20;
-/** The sky in motion: it paints itself on another canvas, which is laid behind the moon. */
-export type Show = { sky: Collision; story: typeof import("./collision") };
+/** The world in motion: it paints itself on another canvas, which is laid behind whatever stands near. */
+export type Show = Act;
 type Showing = Show & { begun: number; turned: number | null; t: number; done: () => void };
+type Away = { of: string; reel: Trip | Path; start: number; done: () => void };
 type Pouring = { reel: Pour; from: number; start: number; done: () => void };
 
 /** The picture, a veil that quietens it, and a clear sheet on top for whatever is in your hands. */
@@ -136,7 +147,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
   const warmth = new Float32Array(16), warmthGoal = new Float32Array(16), acting = new Map<string, Acting>();
   const mixed = new Float32Array(1024), sunny = new Float32Array(1024), over = new Float32Array(1024), colors = new Uint32Array(256), hazy = new Uint32Array(256), tint = new Uint32Array(256), keep = new Uint16Array(256);
   const bright = Array.from({ length: 16 }, () => new Uint32Array(256));
-  let held: Held | null = null, sipping: Drinking | null = null, pouring: Pouring | null = null, eating: Eating | null = null, showing: Showing | null = null, solid: Uint32Array | null = null, flight: { begun: number; done: () => void } | null = null, steam = 1;
+  let held: Held | null = null, sipping: Drinking | null = null, pouring: Pouring | null = null, eating: Eating | null = null, showing: Showing | null = null, away: Away | null = null, solid: Uint32Array | null = null, flight: { begun: number; done: () => void } | null = null, steam = 1;
   /* what the clear sheet shows: which frames, and a note of it so it is only redrawn when that changes */
   let inHand: [r: { sprites: Shot[]; data: Uint8Array }, i: number, cut?: number][] = [], shownNote = "", papered = "", beat = 0;
 
@@ -173,31 +184,31 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
   }
   /** Firelight, and the dark, on everything that stands in front of the sky. */
   function glare(show: Showing) {
-    const { warm, dark, shake } = show.story.lightAt(show.t, still), fire = [255, 140, 60];
+    const { warm, dark } = show.story.lightAt(show.t), fire = [255, 140, 60];
     for (let i = 0; i < 256; i++) {
       const [r, g, b] = [0, 1, 2].map((j) => { const v = (colors[i] >> (8 * j)) & 255; return Math.round(Math.min(255, v * (1 - dark) + fire[j] * warm * 0.35 * (v / 255 + 0.2))); });
       colors[i] = pack(r, g, b);
     }
-    // the ground trembles; the picture grows a little so its edges never show
-    const go = shake * enlarge, x = Math.sin(show.t * 43) * go, y = Math.sin(show.t * 34 + 2) * go;
-    canvas.style.transform = shake > 0.15 ? `translate(${((x / (ART_W * enlarge)) * 100).toFixed(3)}%, ${((y / (ART_H * enlarge)) * 100).toFixed(3)}%) scale(${(1 + (shake * 2.2) / ART_H).toFixed(4)})` : "";
   }
-  function endShow() { const s = showing; showing = null; solid = null; whole = true; key = ""; canvas.style.transform = ""; s?.done(); }
+  function endShow() { const s = showing; showing = null; solid = null; whole = true; key = ""; s?.done(); }
   const lookup = (id: number) => (id && ABOVE.has(id) ? hazy : id && warmth[id] > 0.01 ? bright[id] : colors);
   /** Things that move are never part of the world above, whatever their number. */
   const lit = (id: number) => (id && warmth[id] > 0.01 ? bright[id] : colors);
   function settle(s: Scene, i: number) {
-    if (showing && s.map![i] === s.stage!.sky) { clean[i] = 0; return; } // left open for the sky behind
+    if (showing && s.open.has(s.map![i])) { clean[i] = 0; return; } // left open for the world behind
     const c = lookup(s.map ? s.map[i] : 0)[s.base[i]], o = s.over[i], k = keep[o];
     clean[i] = k === 256 ? c : tint[o] + (((((c & 0xff00ff) * k) >>> 8) & 0xff00ff) | (((((c >>> 8) & 0xff) * k) >>> 8) << 8));
   }
 
   function blend(i: number, r: number, g: number, b: number, a: number) {
     const c = output[i], k = 1 - a;
+    // nothing painted here yet: the world behind it comes later
+    if (!c && scene?.tree) { output[i] = ((Math.round(a * 255) << 24) | (Math.round(b) << 16) | (Math.round(g) << 8) | Math.round(r)) >>> 0; return; }
     if (!c && a < 0.5) return;
     output[i] = pack(Math.round((c & 255) * k + r * a), Math.round(((c >> 8) & 255) * k + g * a), Math.round(((c >> 16) & 255) * k + b * a));
   }
-  function blit(s: Scene, data: Uint8Array, at: number, box: Rect, x0: number, y0: number, zoom: number, colorsOf: Uint32Array, clip: [number, number] = columns, flip = false, hug = false, fade = 0, behind = -1) {
+  function blit(s: Scene, data: Uint8Array, at: number, box: Rect, x0: number, y0: number, zoom: number, colorsOf: Uint32Array, clip: [number, number] = columns, flip = false, hug = false, fade = 0, behind = false, far = false) {
+    const nearBy = (i: number) => s.map![i] === s.still || s.map![i] === 1;
     const m = s.mirror;
     for (let j = 0; j < box.h * zoom; j++) for (let i = 0; i < box.w * zoom; i++) {
       const c = data[at + ((j / zoom) | 0) * box.w + ((i / zoom) | 0)];
@@ -207,7 +218,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       let y = y0 + j;
       if (hug && m) y = Math.round(y + m.bend * (x - m.peak) ** 2);
       if (flip && m) y = Math.round(2 * m.meet - y + m.curve * (x - m.peak) ** 2);
-      if (y >= 0 && y < s.height && (behind < 0 || s.map![y * s.width + x] === behind)) output[y * s.width + x] = colorsOf[c];
+      if (y >= 0 && y < s.height && (!behind || s.open.has(s.map![y * s.width + x])) && !(far && nearBy(y * s.width + x))) output[y * s.width + x] = colorsOf[c];
     }
   }
   const shot = (s: Scene, r: { sprites: Shot[]; data: Uint8Array }, i: number) => { const f = r.sprites[i]; blit(s, r.data, f.at, f, f.x * f.k, f.y * f.k, f.k, colors); };
@@ -236,16 +247,18 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       }
       // things in your hands are not on the table, and their shadows go with them
       const [what, shade] = q.name.split("-shadow"), lifted = shade !== undefined;
+      if (q.name === "behind-tree" || q.name === away?.of || leftAt(q.name, now)) continue;
+      if (q.route) { onRoute(s, q, now); continue; }
       if (flight && what === "rocket") continue; // on its way, and drawn after the rest
       if (what === "coffee" && sipping && !lifted) continue;
-      let away = 0, push = [0, 0];
-      if (held?.name === what) { const i = reach(held, now); away = Math.min(1, (i + 1) / 9); if (!lifted) { if (i >= 0 && i < UNDER) shot(s, held.reel, i); if (i >= 0) continue; } }
-      if (pouring && what === "kettle") { const { i } = pourAt(pouring, now); away = Math.min(1, (i + 1) / 6); if (!lifted) { if (i >= 0 && i < 5) shot(s, pouring.reel, i); if (i >= 0) continue; } }
-      if (sipping && lifted && what === "coffee") away = 1;
-      if (eating && what === "croissant") { if (!lifted) continue; away = 1; }
-      if (what === "croissant" && lifted && mug.bites) away = 1;
-      if (showing && q.drift) { const [dx, dy, gone] = showing.story.shoved(q.x + q.w / 2, q.y + q.h / 2, showing.t); push = [Math.round(dx), Math.round(dy)]; away = Math.max(away, gone); }
-      if (away >= 1) continue;
+      let gone = 0, push = [0, 0], lower = 0;
+      if (held?.name === what) { const i = reach(held, now); gone = Math.min(1, (i + 1) / 9); if (!lifted) { if (i >= 0 && i < UNDER) shot(s, held.reel, i); if (i >= 0) continue; } }
+      if (pouring && what === "kettle") { const { i } = pourAt(pouring, now); gone = Math.min(1, (i + 1) / 6); if (!lifted) { if (i >= 0 && i < 5) shot(s, pouring.reel, i); if (i >= 0) continue; } }
+      if (sipping && lifted && what === "coffee") gone = 1;
+      if (eating && what === "croissant") { if (!lifted) continue; gone = 1; }
+      if (what === "croissant" && lifted && mug.bites) gone = 1;
+      if (showing && (q.drift || q.cross)) { const [dx, dy, lost] = showing.story.shoved(q.x + q.w / 2, q.y + q.h / 2, showing.t); push = [Math.round(dx), Math.round(dy)]; gone = Math.max(gone, lost); lower = Math.round(showing.story.sunk?.(showing.t) ?? 0); }
+      if (gone >= 1) continue;
       const frames = a.mode === "rest" ? q.rest : (q[a.mode] ?? q.rest), cell = q.name === "coffee" ? mug.fill : q.name === "croissant" ? mug.bites : frames[a.i % frames.length], at = q.at + cell * q.w * q.h;
       let x = q.x + push[0], y = q.y + push[1], clip: [number, number] | undefined;
       if (q.cross) {
@@ -254,9 +267,51 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
         x = Math.round(q.cross.from + (q.cross.to - q.w - q.cross.from) * t); clip = [q.cross.to, q.cross.from];
       }
       if (q.drift) { const t = (clock / q.drift.secs) * Math.PI * 2; x += Math.round(q.drift.x * Math.sin(t)); y += Math.round(q.drift.y * Math.sin(t * 2.3)); }
-      blit(s, s.cells, at, q, x, y, 1, lit(q.id), clip, false, q.hug, away, s.stage && q.drift ? s.stage.sky : -1); // loose rocks stay behind the moon and the rocket
-      if (q.mirrored) blit(s, s.cells, at, q, x, y, 1, hazy, clip, true, q.hug);
+      blit(s, s.cells, at, q, x, y, 1, lit(q.id), clip, false, q.hug, gone, !!s.stage && !!q.drift, !!q.far); // what floats stays behind whatever stands near
+      if (q.mirrored) blit(s, s.cells, at, q, x, y - lower, 1, hazy, clip, true, q.hug, gone);
     }
+  }
+  type Going = { step: number; last: number; hurry: number; x: number; y: number; size: number; seen: boolean };
+  const going = new Map<string, Going>();
+  /** Where something on a route is by now. Hurried, it takes a moment to fire up and is then gone in no time. */
+  function onRoute(s: Scene, q: Sprite, now: number) {
+    const { fps, gone, path, from = 0, fast } = q.route!, all = path.length + gone * fps;
+    let g = going.get(q.name);
+    if (!g) going.set(q.name, (g = { step: still ? path.length * 0.3 : from, last: now, hurry: 0, x: 0, y: 0, size: 0, seen: false }));
+    const burn = g.hurry ? since(g.hurry, now) : -1, dt = Math.min(0.1, since(g.last, now));
+    if (!still) g.step += dt * fps * (burn < 0 ? 1 : burn < 0.7 ? 0.25 : 1 + 13 * Math.min(1, (burn - 0.7) / 0.9) ** 2);
+    g.last = now;
+    if (g.step >= path.length && g.hurry) g.hurry = 0;
+    if (g.step >= all) g.step %= all;
+    const i = Math.floor(g.step), at = path[i];
+    g.seen = !!at;
+    if (!at) return;
+    const next = path[Math.min(path.length - 1, i + 1)], part = g.step - i, beat = Math.floor(now / (1000 / q.fps)), frame = burn < 0 || !fast ? q.rest[beat % q.rest.length] : burn < 0.3 ? fast[0] : fast[1 + (Math.floor(now / 60) % (fast.length - 1))];
+    g.size = at[2]; g.x = at[0] + (next[0] - at[0]) * part - (q.w * g.size) / 2; g.y = at[1] + (next[1] - at[1]) * part - q.h * g.size;
+    blit(s, s.cells!, q.at + frame * q.w * q.h, q, Math.round(g.x), Math.round(g.y), g.size, lit(q.id), columns, false, false, 0, false, !!q.far);
+  }
+  /** Has this one of several set off? */
+  const leftAt = (name: string, now: number) => { if (!away || !("spots" in away.reel) || !away.reel.spots) return false; const spot = away.reel.spots.find((p) => p.of === name), t = spot ? since(away.start, now) - spot.wait : -1; return t >= 0 && t < away.reel.sprites.length / away.reel.fps; };
+  /** Whatever has set off: one frame of its way, behind everything that stands near. */
+  function outing(s: Scene, now: number) {
+    if (!away) return;
+    const { of, reel, start, done } = away, own = s.sprites.find((q) => q.name === of), i = Math.floor(since(start, now) * reel.fps), last = ("path" in reel ? reel.path : reel.sprites).length - 1;
+    if ("spots" in reel && reel.spots) {
+      let left = false;
+      for (const p of reel.spots) {
+        const n = Math.floor((since(start, now) - p.wait) * reel.fps), f = reel.sprites[n];
+        if (n < reel.sprites.length) left = true;
+        if (f) blit(s, reel.data, f.at, f, Math.round(f.x * p.size + p.dx), Math.round(f.y * p.size + p.dy), p.size * f.k, colors, columns, false, false, 0, false, true);
+      }
+      if (!left) { away = null; done(); }
+      return;
+    }
+    if ("path" in reel) {
+      if (!own || !s.cells) { away = null; done(); return; }
+      const [frame, dx, dy, size] = reel.path[Math.min(i, last)];
+      blit(s, s.cells, own.at + frame * own.w * own.h, own, Math.round(own.x + dx - (own.w * (size - 1)) / 2), Math.round(own.y + dy - (own.h * (size - 1)) / 2), size, colors, columns, false, false, 0, false, !!own.far);
+    } else { const f = reel.sprites[Math.min(i, last)]; blit(s, reel.data, f.at, f, f.x, f.y, f.k, colors, columns, false, false, 0, false, !!own?.far); }
+    if (i > last) { away = null; done(); }
   }
   /** The rocket away from its place: fire under it, dust around it, or a speck going round the Earths. */
   function flying(s: Scene, now: number) {
@@ -281,7 +336,7 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
     const show = (r: { sprites: Shot[]; data: Uint8Array }, i: number) => { inHand.push([r, i]); };
     if (held) {
       const h = held, i = reach(h, now), last = h.reel.sprites.length - 1;
-      if (i >= UNDER) show(h.reel, i);
+      if (h.open) show(h.open, 0); else if (i >= UNDER) show(h.reel, i);
       follow(h.name, i);
       if (h.down ? i < 0 : i === last) { if (h.down) held = null; h.done(); }
     }
@@ -331,11 +386,55 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
     }
   }
 
+  /* ---------- the tree ---------- */
+  const CALM = { lean: 0, push: 0, rustle: 0, shed: 0 }, sway = { ...CALM };
+  type Petal = { x: number; y: number; vy: number; turn: number; land: number; rest: number; tone: number; near: number };
+  const loose: Petal[] = [];
+  /** Bends the tree as it stands in the picture: more the higher up, with every clump of blossom a little on its own. */
+  function bend(s: Scene, tree: Tree, dt: number, at: number) {
+    const gust = showing?.story.gust?.(showing.t) ?? 0, box = s.sprites.find((q) => q.name === "behind-tree"), map = s.map!, step = Math.min(dt, 0.05);
+    if (gust) { sway.push += (Math.sin(at * 2.1) + 0.7 * Math.sin(at * 5.3 + 1)) * 30 * gust * step - 14 * gust * step; sway.rustle = Math.max(sway.rustle, gust); sway.shed = Math.min(300, sway.shed + 150 * gust * step); }
+    sway.push += (-26 * sway.lean - 2.1 * sway.push) * step; sway.lean += sway.push * step; sway.rustle *= Math.exp(-step * 1.05);
+    if (!box || !s.cells || (Math.abs(sway.lean) < 0.03 && sway.rustle < 0.03)) return;
+    const [rx, ry] = tree.root, W = s.width, tall = ry - box.y, phase = (x: number, y: number) => ((Math.imul(x * 73 + y * 179, 40503) >>> 8) & 255) / 40.6;
+    for (let j = 0; j < box.h; j++) {
+      const y = box.y + j, h = Math.max(0, (ry - y) / tall), lean = sway.lean * 17 * h ** 1.6, loosely = sway.rustle * Math.min(1, Math.max(0, h * 2 - 0.62));
+      for (let i = Math.max(0, columns[0] - box.x), end = Math.min(box.w, columns[1] - box.x); i < end; i++) {
+        const x = box.x + i, k = y * W + x, p = loosely ? phase((x + ((y >> 4) & 1) * 9) >> 4, y >> 4) : 0;
+        const sx = Math.round(x - lean - (loosely ? 3.4 * loosely * Math.sin(at * 13 + p) : 0)), sy = Math.round(y - (loosely ? 2.8 * loosely * Math.sin(at * 11 + p * 1.7) : 0) + (lean * (rx - x)) / 620), from = sy * W + sx;
+        if (sx >= 0 && sx < W && sy >= 0 && sy < s.height && map[from] === tree.id) output[k] = clean[from];
+        else if (map[k] === tree.id) { const c = s.cells[box.at + j * box.w + i]; output[k] = showing && y < tree.ground[x >> 4] ? 0 : c === 255 ? clean[k] : colors[c]; }
+      }
+    }
+  }
+  /** Petals let go of the crown, flutter down, and lie in the grass for a while. */
+  function shed(s: Scene, tree: Tree, dt: number) {
+    const { id, petals: ramp, ground, root } = tree, r = s.regions.tree, W = s.width, map = s.map!;
+    if (r && sway.shed > 0) {
+      const many = Math.min(sway.shed, sway.shed * dt * 1.5 + dt * 14);
+      sway.shed -= many;
+      for (let n = many + Math.random(); n >= 1 && loose.length < 1100; n--) for (let tries = 0; tries < 6; tries++) {
+        const x = r.x + Math.random() * r.w, y = r.y + Math.random() * (root[1] - r.y) * 0.62;
+        if (map[(y | 0) * W + (x | 0)] !== id) continue;
+        const near = Math.random(), low = ground[Math.min(ground.length - 1, (x | 0) >> 4)];
+        loose.push({ x, y, vy: 4 + Math.random() * 14, turn: Math.random() * 6.283, land: Math.max(y + 30, low + 8 + (s.height - low - 12) * near ** 1.3), rest: 4 + Math.random() * 7, tone: Math.random(), near }); break;
+      }
+    }
+    const wind = -11 + sway.lean * 6 - 90 * (showing?.story.gust?.(showing.t) ?? 0);
+    for (let n = loose.length - 1; n >= 0; n--) {
+      const p = loose[n], down = p.y >= p.land;
+      if (down) { p.rest -= dt; if (p.rest <= 0) { loose.splice(n, 1); continue; } }
+      else { p.turn += dt * (2.2 + 2.6 * p.near); p.vy += (34 + 30 * p.near - p.vy) * Math.min(1, dt * 1.6); p.y = Math.min(p.land, p.y + dt * p.vy * (0.55 + 0.75 * Math.abs(Math.sin(p.turn)))); p.x += dt * (wind * (0.7 + 0.6 * p.near) + 30 * Math.cos(p.turn)); }
+      const X = Math.round(p.x), Y = Math.round(p.y), flat = down ? 1 : Math.abs(Math.sin(p.turn)), big = 2 + Math.round(2.4 * p.near), wide = flat > 0.45 ? big + 1 : Math.max(1, big - 2), tall = down ? Math.max(1, big - 2) : flat > 0.45 ? big - 1 : big;
+      if (down && p.rest < 1.2 && FADE[(n & 3) * 4 + (X & 3)] > p.rest / 1.2) continue;
+      for (let j = 0; j < tall; j++) for (let i = 0; i < wide; i++) { const x = X + i, y = Y + j; if (big > 2 && wide > 2 && tall > 1 && (i === 0 ? j === 0 : i === wide - 1 && j === tall - 1)) continue; if (x >= columns[0] && x < columns[1] && y >= 0 && y < s.height) output[y * W + x] = colors[ramp.lo + Math.round((ramp.n - 1) * Math.min(1, 0.2 + 0.5 * p.tone * p.tone - 0.1 * (j + i / 2 - 1) + 0.1 * flat))]; }
+    }
+  }
+
   const drops = Array.from({ length: 820 }, (_, i) => ({ x: Math.random(), y: Math.random(), near: i % 3 === 0 ? 1 : 0.45 + 0.4 * Math.random() }));
   const meteors = Array.from({ length: 24 }, () => ({ t: -Math.random() * 5, x: Math.random(), y: 0, near: Math.random() }));
   const motes = Array.from({ length: 240 }, () => ({ x: Math.random(), y: Math.random(), near: Math.random(), turn: Math.random() * 6.283 }));
   const petals = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), turn: Math.random() * 6, near: 0.5 + 0.8 * Math.random() }));
-  const rubble = Array.from({ length: 90 }, () => ({ a: Math.random() * 6.283, p: Math.random(), size: 1 + Math.random() * 3.4, far: 150 + Math.random() * 260, hot: Math.random() }));
   function weather(s: Scene, dt: number, wet: number) {
     const [x0, x1] = columns, w = x1 - x0, floor = Math.min(s.height, air.floor), W = s.width;
     const rain = air.rain * wet, lum = 0.55 + 0.45 * Math.min(1, ((colors[2] & 255) + ((colors[2] >> 8) & 255)) / 420);
@@ -380,25 +479,18 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       const X = Math.round(x0 + l.x * w), Y = Math.round(l.y * floor), wide = Math.abs(Math.sin(l.turn)) > 0.4 ? 2 : 1;
       for (let j = 0; j < 2; j++) for (let i = 0; i <= wide; i++) if (X + i >= x0 && X + i < x1 && Y + j < floor && Y >= 0) blend((Y + j) * W + X + i, 255 * lum, (n % 3 ? 250 : 214) * lum, (n % 3 ? 253 : 230) * lum, 0.95);
     }
-    // both worlds are being drawn into the point where they touch, and never run out
-    const m = s.mirror;
-    if (m) for (const r of rubble) {
-      r.p += dt * (0.05 + 0.32 * r.p * r.p);
-      if (r.p > 1) { r.p = 0; r.a = Math.random() * 6.283; }
-      const reach = r.far * (1 - r.p) ** 0.8 + 6, swirl = r.a + r.p * 1.5, X = Math.round(m.peak + Math.cos(swirl) * reach * 1.35), Y = Math.round(m.meet + Math.sin(swirl) * reach * 0.62), size = Math.max(1, Math.round(r.size * (1 - 0.6 * r.p))), show = Math.min(1, r.p * 6), glow = Math.max(0, r.p - 0.45) * 1.8;
-      for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) { const x = X + i, y = Y + j; if (x >= x0 && x < x1 && y >= 0 && y < s.height) { const shade = (i + j) / (2 * size); blend(y * W + x, 120 + 135 * glow - 40 * shade * (1 - glow), 140 + 90 * glow - 40 * shade, 176 - 40 * glow, show); } }
-    }
   }
 
   return {
     canvas,
     get scene() { return scene; },
-    get busy() { return !!sipping || !!pouring || !!eating || !!held || !!showing || !!flight; },
+    get busy() { return !!sipping || !!pouring || !!eating || !!held || !!showing || !!flight || !!away; },
     set(s: Scene, inAir: Air) {
       if (showing) endShow();
       if (flight) { flight.done(); flight = null; }
+      if (away) { away.done(); away = null; }
       scene = s; air = inAir; columns = [0, s.width]; whole = true;
-      warmth.fill(0); warmthGoal.fill(0); acting.clear(); held = null; sipping = null; pouring = null; eating = null; steam = 1; inHand = []; curtain.style.opacity = "0"; curtain.style.background = s.dark ? "#000" : "";
+      warmth.fill(0); warmthGoal.fill(0); acting.clear(); loose.length = 0; Object.assign(sway, CALM); going.clear(); held = null; sipping = null; pouring = null; eating = null; steam = 1; inHand = []; curtain.style.opacity = "0"; curtain.style.background = s.dark ? "#000" : "";
       if (small.width !== s.width || small.height !== s.height) { small.width = s.width; small.height = s.height; image = art.createImageData(s.width, s.height); output = new Uint32Array(image.data.buffer); clean = new Uint32Array(output.length); }
     },
     /** plain skips the doubling, for pictures that are about to be shown small. */
@@ -416,13 +508,15 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       for (const r of [0, 5, 11]) for (const [dx, dy] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) {
         const X = Math.round(x + dx), Y = Math.round(y + dy);
         if (X < 0 || Y < 0 || X >= scene.width || Y >= scene.height) continue;
-        for (let n = sprites.length - 1; cells && n >= 0; n--) { const q = sprites[n], i = X - q.x, j = Y - q.y; if (q.id && i >= 0 && j >= 0 && i < q.w && j < q.h && cells[q.at + q.rest[0] * q.w * q.h + j * q.w + i] !== 255) return q.id; }
+        for (let n = sprites.length - 1; cells && n >= 0; n--) { const q = sprites[n], g = q.route && going.get(q.name), i = g ? Math.floor((X - g.x) / g.size) : X - q.x, j = g ? Math.floor((Y - g.y) / g.size) : Y - q.y; if (q.route && !g?.seen) continue; if (g && q.id && Math.abs(X - g.x - (q.w * g.size) / 2) < Math.max(14, (q.w * g.size) / 2) && Math.abs(Y - g.y - (q.h * g.size) / 2) < Math.max(14, (q.h * g.size) / 2)) return q.id; if (q.id && i >= 0 && j >= 0 && i < q.w && j < q.h && cells[q.at + q.rest[0] * q.w * q.h + j * q.w + i] !== 255) return q.id; }
         const id = map?.[Y * scene.width + X];
-        if (id && !ABOVE.has(id) && id !== scene.stage?.sky) return id;
+        if (id && !ABOVE.has(id) && !scene.open.has(id) && id !== scene.still) return id;
       }
       return 0;
     },
-    warm(id: number, k: number) { warmthGoal[id] = k; },
+    warm(id: number, k: number) { warmthGoal[id] = k; if (k && id === scene?.tree?.id) sway.rustle = Math.max(sway.rustle, 0.3); },
+    /** A good shake: it bends, springs back, and lets go of its petals. */
+    shake() { if (still) return; sway.push += (sway.lean > 0 ? 1 : -1) * 9; sway.rustle = 1; sway.shed = Math.min(900, sway.shed + 520); },
     /** Gets every animal of a kind to do its thing; ms keeps it going after a tap. */
     stir(id: number, on: boolean, now: number, ms = 0) {
       for (const q of scene?.sprites ?? []) if (q.id === id && q.enter) { const a = acting.get(q.name); if (a) { a.wanted = on; if (ms) a.until = now + ms; if (on && a.mode === "rest") a.next = 0; } }
@@ -430,11 +524,13 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
     /** Is this spot on the thing you are holding? */
     holding(x: number, y: number) {
       if (!held) return false;
-      const f = held.reel.sprites[held.reel.sprites.length - 1], i = Math.floor(x / f.k) - f.x, j = Math.floor(y / f.k) - f.y;
-      return i >= 0 && j >= 0 && i < f.w && j < f.h && held.reel.data[f.at + j * f.w + i] !== 255;
+      const reel = held.open ?? held.reel, f = reel.sprites[reel.sprites.length - 1], i = Math.floor(x / f.k) - f.x, j = Math.floor(y / f.k) - f.y;
+      return i >= 0 && j >= 0 && i < f.w && j < f.h && reel.data[f.at + j * f.w + i] !== 255;
     },
     pickUp(name: string, reel: Lift, now: number) { return new Promise<void>((done) => { held = { name, reel, start: now, down: false, done }; }); },
-    putDown(now: number) { return new Promise<void>((done) => { if (held) held = { ...held, start: now, down: true, done }; else done(); }); },
+    /** Opens what you are holding, or with null closes it again. */
+    open(reel: Lift | null) { if (held) held = { ...held, open: reel ?? undefined }; },
+    putDown(now: number) { return new Promise<void>((done) => { if (held) held = { ...held, open: undefined, start: now, down: true, done }; else done(); }); },
     /** One sip of three. */
     drink(reel: Sip, now: number) { return new Promise<void>((done) => { const sip = reel.steps.indexOf(mug.fill); if (sip < 0 || sip >= reel.sips) done(); else sipping = { reel, sip, start: now, done }; }); },
     /** One bite of four: by way of the coffee when there is some, straight up when there is none. */
@@ -455,10 +551,14 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
     },
     /** Sends the rocket off; done once it stands in its place again. */
     launch(now: number) { return new Promise<void>((done) => { if (flight || !scene?.regions.rocket) done(); else flight = { begun: now, done }; }); },
+    /** Hurries something along its route. */
+    boost(name: string, now: number) { const g = going.get(name); if (g?.seen && !g.hurry && !still) g.hurry = now; },
+    /** Off it goes; done once it is back in its place. */
+    setOff(of: string, reel: Trip | Path, now: number) { return new Promise<void>((done) => { if (away) done(); else away = { of, reel, start: now, done }; }); },
     /** Sets the sky going; done once the wallpaper is back. */
     perform(show: Show, now: number) { return new Promise<void>((done) => {
-      const { map, stage } = scene!, stands: number[] = [];
-      for (let i = 0; i < map!.length; i++) if (map![i] !== stage!.sky) stands.push(i);
+      const { map, open } = scene!, stands: number[] = [];
+      for (let i = 0; i < map!.length; i++) if (!open.has(map![i])) stands.push(i);
       solid = Uint32Array.from(stands); // the only dots that still have to be worked out here
       showing = { ...show, begun: now, turned: null, t: 0, done }; whole = true;
     }); },
@@ -483,8 +583,11 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       else if (whole || mark !== key) { for (let y = 0; y < s.height; y++) for (let i = y * s.width + x0, end = y * s.width + x1; i < end; i++) settle(s, i); whole = false; key = mark; }
       else { for (const i of s.live) settle(s, i); for (const r of moved) for (const i of s.parts.get(r) ?? []) settle(s, i); }
       output.set(clean);
+      if (s.tree && !still) bend(s, s.tree, dt, now / 1000);
       company(s, now, clock);
+      outing(s, now);
       flying(s, now);
+      if (s.tree && !still) shed(s, s.tree, dt);
       if (!still) weather(s, dt, wet);
       hands(now); lay(s, mark);
       // the veil and the paper cards are the same white as everything else in the scene
@@ -493,10 +596,12 @@ function createLayer({ picture: canvas, veil: curtain, hands: sheet }: Panes, st
       curtain.style.opacity = held && !held.down ? (s.dark ? "0.56" : "0.46") : "0";
       art.putImageData(image, 0, 0, x0, 0, x1 - x0, s.height);
       if (showing) {
-        showing.sky.draw(showing.t, mixed, over, x0, x1);
+        showing.sky.draw(showing.t, mixed, over, x0, x1, wet);
         art.globalCompositeOperation = "destination-over";
         art.drawImage(showing.sky.canvas, x0, 0, x1 - x0, s.height, x0, 0, x1 - x0, s.height);
         art.globalCompositeOperation = "source-over";
+        // smoke that has come nearer than the table
+        if (showing.sky.veil?.(showing.t, x0, x1)) art.drawImage(showing.sky.canvas, x0, 0, x1 - x0, s.height, x0, 0, x1 - x0, s.height);
       }
       const w = s.width * enlarge, h = s.height * enlarge;
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }

@@ -3,7 +3,7 @@ import type { SAID, Voice } from "./sounds";
 import type { Sounds } from "./sounds.worker";
 
 /** Quiet enough to forget about. */
-const VOLUME = 0.32;
+const VOLUME = 0.05;
 const VOICES: Voice[] = ["piano", "harp", "kalimba", "bells", "vibes"];
 type Now = { sky: number; /** Nothing plays where there is no air to carry it. */ tune: Tune | null };
 export type Said = (typeof SAID)[number];
@@ -19,7 +19,7 @@ export function createAmbience(now: () => Now) {
   room.buffer = hall(ctx); room.connect(soft);
   // the robot talks over a little radio of its own
   const radio = ctx.createBiquadFilter();
-  radio.type = "bandpass"; radio.frequency.value = 1100; radio.Q.value = 0.35; radio.connect(gain(0.19, master));
+  radio.type = "bandpass"; radio.frequency.value = 1100; radio.Q.value = 0.35; radio.connect(gain(1.2, master)); // as loud as before, although the music is not
 
   const kit: Kit = {}, says = new Map<Said, AudioBuffer>(), motors: AudioBuffer[] = [];
   let made = false;
